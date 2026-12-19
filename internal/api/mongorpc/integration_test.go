@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	mongorpcv1 "github.com/mongorpc/mongorpc/gen/mongorpc/v1"
 	mongorpcapi "github.com/mongorpc/mongorpc/internal/api/mongorpc"
@@ -303,5 +304,44 @@ func TestDeleteMany_Integration(t *testing.T) {
 
 	if resp.WriteResult.DeletedCount != 3 {
 		t.Errorf("expected 3 deleted, got %d", resp.WriteResult.DeletedCount)
+	}
+}
+
+// Dates written through the API are stored as BSON dates, so ListDocuments
+// can sort on them, and come back as timestamps.
+func TestListDocuments_SortsByDate_Integration(t *testing.T) {
+	ctx := context.Background()
+	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	for i, name := range []string{"first", "second", "third"} {
+		_, err := testServer.CreateDocument(ctx, &mongorpcv1.CreateDocumentRequest{
+			Database:   "mongorpc_test",
+			Collection: "sorted_dates",
+			Document: &mongorpcv1.Document{Fields: map[string]*mongorpcv1.Value{
+				"name": {ValueType: &mongorpcv1.Value_StringValue{StringValue: name}},
+				"at":   {ValueType: &mongorpcv1.Value_TimestampValue{TimestampValue: timestamppb.New(base.Add(time.Duration(i) * time.Hour))}},
+			}},
+		})
+		if err != nil {
+			t.Fatalf("create %s: %v", name, err)
+		}
+	}
+
+	resp, err := testServer.ListDocuments(ctx, &mongorpcv1.ListDocumentsRequest{
+		Database:   "mongorpc_test",
+		Collection: "sorted_dates",
+		Sort:       []*mongorpcv1.SortOrder{{Field: "at", Direction: mongorpcv1.SortDirection_DESCENDING}},
+		PageSize:   2,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(resp.Documents) != 2 {
+		t.Fatalf("want 2 documents, got %d", len(resp.Documents))
+	}
+	if got := resp.Documents[0].Fields["name"].GetStringValue(); got != "third" {
+		t.Fatalf("want the latest first, got %q", got)
+	}
+	if at := resp.Documents[0].Fields["at"].GetTimestampValue(); at == nil || !at.AsTime().Equal(base.Add(2*time.Hour)) {
+		t.Fatalf("want a timestamp back, got %v", resp.Documents[0].Fields["at"])
 	}
 }

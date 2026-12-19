@@ -241,6 +241,21 @@ func valueToInterface(val *mongorpcv1.Value) (interface{}, error) {
 			result = append(result, val)
 		}
 		return result, nil
+	case *mongorpcv1.Value_TimestampValue:
+		if v.TimestampValue == nil {
+			return nil, nil
+		}
+		return v.TimestampValue.AsTime(), nil
+	case *mongorpcv1.Value_Decimal128Value:
+		return v.Decimal128Value.GetValue(), nil
+	case *mongorpcv1.Value_UuidValue:
+		return v.UuidValue.GetValue(), nil
+	case *mongorpcv1.Value_RegexValue:
+		return v.RegexValue.GetPattern(), nil
+	case *mongorpcv1.Value_GeoPointValue:
+		return map[string]interface{}{"type": "Point", "coordinates": []interface{}{v.GeoPointValue.GetLongitude(), v.GeoPointValue.GetLatitude()}}, nil
+	case *mongorpcv1.Value_MinKeyValue, *mongorpcv1.Value_MaxKeyValue:
+		return nil, nil
 	default:
 		return nil, fmt.Errorf("unsupported value type: %T", val.ValueType)
 	}
