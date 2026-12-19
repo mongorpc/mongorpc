@@ -75,18 +75,20 @@ The metadata is served at `/.well-known/oauth-protected-resource` followed by th
 
 An access token is accepted when it:
 
-- is a JWT signed with RS256/384/512, PS256/384/512, ES256/384/512 or EdDSA by a key in the issuer's JWKS. The JWKS URL comes from the issuer's OAuth (RFC 8414) or OpenID Connect discovery document, or from `--oauth-jwks-url`. Keys are cached for an hour and refetched when a token names an unknown key ID (at most once a minute), so key rotation needs no restart;
+- is a JWT signed with RS256/384/512, PS256/384/512, ES256/384/512 or EdDSA by a key in the issuer's JWKS. The JWKS URL comes from the issuer's OAuth (RFC 8414) or OpenID Connect discovery document, or from `--oauth-jwks-url`. Keys are cached for an hour and refetched when a token names an unknown key ID (at most once a minute), so key rotation needs no restart. If refreshing keeps failing, cached keys are trusted for at most 24 hours more, and a key set that no longer lists a key retires it at once;
 - has `iss` equal to `--oauth-issuer` and an unexpired `exp`;
 - has an `aud` equal to `--oauth-resource` (a trailing `/` is ignored), so a token issued for another service cannot be replayed here ([RFC 8707](https://www.rfc-editor.org/rfc/rfc8707.html)). If your provider cannot put the resource URL in `aud`, set the value it uses with `--oauth-audience`;
 - has a `sub`, and carries every scope in `--oauth-scopes` (read from `scope` or `scp`).
 
-A bad, expired or foreign token gets `401` with `error="invalid_token"`. A valid token missing a required scope gets `403` with `error="insufficient_scope"` and the scopes to ask for, so the client can step up.
+A bad, expired or foreign token gets `401` with `error="invalid_token"`. If the issuer's keys cannot be fetched at all, the token cannot be checked, so the answer is `503` on `/mcp` (with `Retry-After`) and `Unavailable` on the API, and clients retry instead of signing in again. A valid token missing a required scope gets `403` with `error="insufficient_scope"` and the scopes to ask for, so the client can step up.
 
 Tokens signed with `--jwt-secret` (HS256/384/512), API keys and the admin key keep working beside OAuth. OAuth tokens are accepted on the whole API, not only `/mcp`, so an app that signs users in with the same provider can call MongoRPC directly with the same kind of token.
 
 ### Rules for OAuth callers
 
 OAuth tokens map onto the same rule variables as other JWTs: `auth.userId` is `sub`, `auth.email` is `email`, and `auth.claims` holds every claim. Their scopes are in `auth.scopes`. An OAuth token **never** makes the caller an admin, whatever its claims say, so agents signed in through OAuth are always held to the rules.
+
+`auth.userId` is the token's `sub` whichever way the caller signed in. If you also accept tokens signed with `--jwt-secret` and the two do not share user IDs, the same `sub` could name two different people: add `auth.method == "oauth"` (or `"jwt"`) to the rules that compare owners. Idempotency keys are always kept apart per issuer.
 
 ```yaml
 rules:

@@ -47,6 +47,10 @@ var (
 	// ErrInvalidToken means the token is malformed, expired, badly signed,
 	// or not issued by the configured issuer for this resource.
 	ErrInvalidToken = errors.New("invalid token")
+	// ErrUnavailable means the authorization server's signing keys could
+	// not be fetched, so the token could not be checked. Callers should
+	// retry rather than discard the token.
+	ErrUnavailable = errors.New("signing keys unavailable")
 	// ErrInsufficientScope means the token is valid but lacks a required
 	// scope.
 	ErrInsufficientScope = errors.New("insufficient scope")
@@ -127,6 +131,22 @@ func New(cfg Config) (*Verifier, error) {
 	if cfg.HTTPClient == nil {
 		cfg.HTTPClient = &http.Client{Timeout: 10 * time.Second}
 	}
+	// Keys and metadata must come over https, redirects included.
+	client := *cfg.HTTPClient
+	next := client.CheckRedirect
+	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if err := checkURL("redirect", req.URL.String(), true); err != nil {
+			return err
+		}
+		if next != nil {
+			return next(req, via)
+		}
+		if len(via) >= 10 {
+			return errors.New("stopped after 10 redirects")
+		}
+		return nil
+	}
+	cfg.HTTPClient = &client
 	if cfg.KeyRefresh <= 0 {
 		cfg.KeyRefresh = time.Hour
 	}
@@ -225,6 +245,9 @@ func (v *Verifier) Verify(ctx context.Context, token string) (*auth.Principal, e
 		jwt.WithLeeway(30*time.Second),
 		jwt.WithTimeFunc(v.now),
 	)
+	if errors.Is(err, errNoKeys) {
+		return nil, fmt.Errorf("%w: %v", ErrUnavailable, err)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrInvalidToken, err)
 	}
@@ -249,6 +272,7 @@ func (v *Verifier) Verify(ctx context.Context, token string) (*auth.Principal, e
 	email, _ := claims["email"].(string)
 	return &auth.Principal{
 		Method: auth.MethodOAuth,
+		Issuer: v.cfg.Issuer,
 		UserID: sub,
 		Email:  email,
 		Scopes: scopes,

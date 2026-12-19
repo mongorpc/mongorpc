@@ -265,7 +265,7 @@ func TestFailedFetchIsThrottled(t *testing.T) {
 	oauth.SetClock(v, func() time.Time { return now })
 	tok := as.Token(t, key, jwt.MapClaims{"sub": "a", "aud": resource})
 	for range 3 {
-		if _, err := v.Verify(context.Background(), tok); !errors.Is(err, oauth.ErrInvalidToken) {
+		if _, err := v.Verify(context.Background(), tok); !errors.Is(err, oauth.ErrUnavailable) {
 			t.Fatalf("err = %v", err)
 		}
 	}
@@ -276,5 +276,59 @@ func TestFailedFetchIsThrottled(t *testing.T) {
 	_, _ = v.Verify(context.Background(), tok)
 	if n := as.MissingFetches.Load(); n != 2 {
 		t.Errorf("fetched %d times after the retry interval, want 2", n)
+	}
+}
+
+func TestRedirectToHTTPRefused(t *testing.T) {
+	key := oauthtest.NewRSAKey(t, "k")
+	as := oauthtest.New(t, key)
+	v := newVerifier(t, as, func(c *oauth.Config) { c.JWKSURL = as.URL + "/redirect?to=http://keys.example.com/jwks" })
+	_, err := v.Verify(context.Background(), as.Token(t, key, jwt.MapClaims{"sub": "a", "aud": resource}))
+	if !errors.Is(err, oauth.ErrUnavailable) || !strings.Contains(err.Error(), "https") {
+		t.Fatalf("err = %v, want refused redirect", err)
+	}
+}
+
+func TestStaleKeysExpire(t *testing.T) {
+	key := oauthtest.NewRSAKey(t, "k")
+	as := oauthtest.New(t, key)
+	v := newVerifier(t, as, nil)
+	now := time.Now()
+	oauth.SetClock(v, func() time.Time { return now })
+	claims := func() jwt.MapClaims {
+		return jwt.MapClaims{"sub": "a", "aud": resource, "iat": now.Unix(), "exp": now.Add(time.Hour).Unix()}
+	}
+	if _, err := v.Verify(context.Background(), as.Token(t, key, claims())); err != nil {
+		t.Fatal(err)
+	}
+	// The key set goes away. Cached keys keep working for a while...
+	as.SetJWKSDown(true)
+	now = now.Add(2 * time.Hour)
+	if _, err := v.Verify(context.Background(), as.Token(t, key, claims())); err != nil {
+		t.Fatalf("within grace: %v", err)
+	}
+	// ...but not indefinitely.
+	now = now.Add(48 * time.Hour)
+	if _, err := v.Verify(context.Background(), as.Token(t, key, claims())); !errors.Is(err, oauth.ErrUnavailable) {
+		t.Fatalf("after grace: err = %v, want ErrUnavailable", err)
+	}
+}
+
+func TestEmptyKeySetRevokes(t *testing.T) {
+	key := oauthtest.NewRSAKey(t, "k")
+	as := oauthtest.New(t, key)
+	v := newVerifier(t, as, nil)
+	now := time.Now()
+	oauth.SetClock(v, func() time.Time { return now })
+	claims := func() jwt.MapClaims {
+		return jwt.MapClaims{"sub": "a", "aud": resource, "iat": now.Unix(), "exp": now.Add(time.Hour).Unix()}
+	}
+	if _, err := v.Verify(context.Background(), as.Token(t, key, claims())); err != nil {
+		t.Fatal(err)
+	}
+	as.SetKeys()
+	now = now.Add(2 * time.Hour)
+	if _, err := v.Verify(context.Background(), as.Token(t, key, claims())); !errors.Is(err, oauth.ErrInvalidToken) {
+		t.Fatalf("err = %v, want ErrInvalidToken once the key is retired", err)
 	}
 }

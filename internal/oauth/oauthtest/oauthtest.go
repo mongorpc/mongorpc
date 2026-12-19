@@ -67,8 +67,9 @@ type Server struct {
 	// MissingFetches counts requests for /missing, which always fails.
 	MissingFetches atomic.Int32
 
-	mu   sync.Mutex
-	keys []*Key
+	mu       sync.Mutex
+	keys     []*Key
+	jwksDown bool
 }
 
 // New starts a server publishing keys. It is closed when the test ends.
@@ -92,8 +93,18 @@ func New(t testing.TB, keys ...*Key) *Server {
 	})
 	mux.HandleFunc("/jwks", func(w http.ResponseWriter, _ *http.Request) {
 		s.JWKSFetches.Add(1)
+		s.mu.Lock()
+		down := s.jwksDown
+		s.mu.Unlock()
+		if down {
+			http.Error(w, "unavailable", http.StatusServiceUnavailable)
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(s.jwks())
+	})
+	mux.HandleFunc("/redirect", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, r.URL.Query().Get("to"), http.StatusFound)
 	})
 	mux.HandleFunc("/missing", func(w http.ResponseWriter, _ *http.Request) {
 		s.MissingFetches.Add(1)
@@ -109,6 +120,13 @@ func (s *Server) Keys() []*Key {
 	return append([]*Key(nil), s.keys...)
 }
 
+// SetJWKSDown makes the key set endpoint fail (or recover).
+func (s *Server) SetJWKSDown(down bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.jwksDown = down
+}
+
 // SetKeys replaces the published keys, as in a key rotation.
 func (s *Server) SetKeys(keys ...*Key) {
 	s.mu.Lock()
@@ -121,7 +139,7 @@ func (s *Server) jwks() map[string]any {
 	defer s.mu.Unlock()
 	b64 := base64.RawURLEncoding.EncodeToString
 	pad := func(b []byte, n int) []byte { return append(make([]byte, n-len(b)), b...) }
-	var out []map[string]any
+	out := []map[string]any{}
 	for _, k := range s.keys {
 		j := map[string]any{"kid": k.ID, "use": "sig", "alg": k.Method.Alg()}
 		switch pub := k.Signer.Public().(type) {

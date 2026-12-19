@@ -28,6 +28,7 @@ type Request struct {
 	UserID    string
 	UserEmail string
 	IsAdmin   bool
+	Method    string
 	Scopes    []string
 	Claims    map[string]interface{}
 
@@ -183,6 +184,7 @@ func (e *Engine) Evaluate(ctx context.Context, req *Request) (bool, error) {
 			"userId":  req.UserID,
 			"email":   req.UserEmail,
 			"isAdmin": req.IsAdmin,
+			"method":  req.Method,
 			"scopes":  scopes,
 			"claims":  req.Claims,
 		},

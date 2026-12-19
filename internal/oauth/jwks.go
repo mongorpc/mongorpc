@@ -37,6 +37,13 @@ type jwk struct {
 	Y   string `json:"y"`
 }
 
+// maxKeyAge bounds how long keys are trusted past their refresh time when
+// refreshing keeps failing, so a retired key is not trusted forever.
+const maxKeyAge = 24 * time.Hour
+
+// errNoKeys means no key set could be fetched.
+var errNoKeys = errors.New("signing keys are not available")
+
 // keySet fetches and caches the authorization server's signing keys.
 //
 // Keys are fetched on first use, refreshed after refreshInterval, and
@@ -78,15 +85,19 @@ func (s *keySet) key(ctx context.Context, kid string) (crypto.PublicKey, error) 
 		keys, err := s.fetch(ctx)
 		if err != nil {
 			if s.keys == nil {
-				return nil, err
+				return nil, fmt.Errorf("%w: %v", errNoKeys, err)
 			}
 			// Keep serving the keys we have if the server is briefly down.
 		} else {
 			s.keys, s.fetchedAt = keys, now
 		}
 	}
+	if s.keys != nil && now.Sub(s.fetchedAt) > s.refreshInterval+maxKeyAge {
+		// Refreshing has failed for too long; stop trusting the old keys.
+		s.keys = nil
+	}
 	if s.keys == nil {
-		return nil, errors.New("signing keys are not available yet")
+		return nil, errNoKeys
 	}
 	if k, ok := s.lookup(kid); ok {
 		return k, nil
@@ -160,9 +171,8 @@ func parseJWKS(data []byte) (map[string]crypto.PublicKey, error) {
 		}
 		keys[k.Kid] = pub
 	}
-	if len(keys) == 0 {
-		return nil, errors.New("parse JWKS: no usable signing keys")
-	}
+	// An empty set is a valid answer: the issuer has retired every key we
+	// could use, so none are trusted any more.
 	return keys, nil
 }
 

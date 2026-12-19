@@ -102,6 +102,10 @@ func (a *Authenticator) Authenticate(ctx context.Context, fullMethod string) (co
 			slog.Debug("OAuth token lacks required scope", "method", fullMethod, "error", err)
 			return nil, status.Error(codes.PermissionDenied, "insufficient scope")
 		}
+		if errors.Is(err, oauth.ErrUnavailable) {
+			slog.Warn("OAuth signing keys unavailable", "method", fullMethod, "error", err)
+			return nil, status.Error(codes.Unavailable, "authorization server keys unavailable")
+		}
 		if err != nil {
 			slog.Debug("JWT authentication failed", "method", fullMethod, "error", err)
 			return nil, status.Error(codes.Unauthenticated, "invalid token")

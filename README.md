@@ -78,7 +78,7 @@ Or build locally with `docker build -t mongorpc .`.
 | `--mcp` | `MONGORPC_MCP` | `false` | Serve an MCP endpoint for AI agents at `/mcp` (see [docs/mcp.md](docs/mcp.md)) |
 | `--mcp-allow-writes` | `MONGORPC_MCP_ALLOW_WRITES` | `false` | Also expose the MCP insert, update and delete tools |
 | `--oauth-issuer` | `MONGORPC_OAUTH_ISSUER` | (none) | Accept access tokens from this OAuth authorization server and advertise it to MCP clients (see [docs/mcp.md](docs/mcp.md#oauth)) |
-| `--oauth-resource` | `MONGORPC_OAUTH_RESOURCE` | (none) | Public URL of the MCP endpoint, which tokens must be issued for |
+| `--oauth-resource` | `MONGORPC_OAUTH_RESOURCE` | (none) | Public URL of the MCP endpoint. It is the audience tokens must carry, unless `--oauth-audience` names another |
 
 ### Protocols
 

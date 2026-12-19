@@ -22,6 +22,7 @@ rules:
 | Variable | Contents |
 | --- | --- |
 | `auth.userId`, `auth.email`, `auth.isAdmin`, `auth.claims` | From the verified JWT (`sub`, `email`, `admin`, all claims). Empty for anonymous callers. |
+| `auth.method` | How the caller authenticated: `jwt` (signed with `--jwt-secret`), `oauth` (from `--oauth-issuer`), `api_key`, `admin_key`, or empty for anonymous callers. |
 | `auth.scopes` | Scopes granted to an OAuth access token (from `scope` or `scp`), as a list. Empty for other callers, so `"todos:write" in auth.scopes` is always safe to write. |
 | `request.database`, `request.collection`, `request.documentId`, `request.operation` | The request. |
 | `incoming` | The document or update being written. |

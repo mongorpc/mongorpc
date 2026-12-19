@@ -45,6 +45,15 @@ func TestAuthenticate_OAuth(t *testing.T) {
 	if _, err := authenticate(t, cfg, authCtx("authorization", "Bearer "+noScope)); status.Code(err) != codes.PermissionDenied {
 		t.Fatalf("missing scope: got %v, want PermissionDenied", err)
 	}
+	// Keys that cannot be fetched are Unavailable, so clients retry.
+	down, err := oauth.New(oauth.Config{Issuer: as.URL, Resource: resource, JWKSURL: as.URL + "/missing"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := authenticate(t, &AuthConfig{OAuth: down}, authCtx("authorization", "Bearer "+tok)); status.Code(err) != codes.Unavailable {
+		t.Fatalf("keys unavailable: got %v, want Unavailable", err)
+	}
+
 	wrongAud := as.Token(t, key, jwt.MapClaims{"sub": "alice", "aud": "https://other.example.com", "scope": "mongorpc"})
 	if _, err := authenticate(t, cfg, authCtx("authorization", "Bearer "+wrongAud)); status.Code(err) != codes.Unauthenticated {
 		t.Fatalf("wrong audience: got %v, want Unauthenticated", err)

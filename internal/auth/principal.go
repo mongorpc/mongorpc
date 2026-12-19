@@ -29,6 +29,9 @@ type Principal struct {
 	UserID  string
 	Email   string
 	IsAdmin bool
+	// Issuer is the OAuth authorization server that issued the token, for
+	// MethodOAuth principals.
+	Issuer string
 	// Scopes are the OAuth scopes granted to the token, if any.
 	Scopes []string
 	Claims map[string]interface{}

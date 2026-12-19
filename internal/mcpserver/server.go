@@ -139,6 +139,13 @@ func (s *Server) Handler() http.Handler {
 // insufficient_scope challenge when the token lacks a required scope, else
 // 401. Without OAuth the challenge only names the realm.
 func (s *Server) refuse(w http.ResponseWriter, r *http.Request, st *status.Status) {
+	if st.Code() == codes.Unavailable {
+		// The token could not be checked; the client should retry, not
+		// sign in again.
+		w.Header().Set("Retry-After", "30")
+		http.Error(w, st.Message(), http.StatusServiceUnavailable)
+		return
+	}
 	code := http.StatusUnauthorized
 	challenge := `Bearer realm="mongorpc"`
 	if s.cfg.OAuth != nil {
