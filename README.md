@@ -48,6 +48,18 @@ docker run -d -p 27017:27017 --name mongodb mongo:7.0
 ./bin/mongorpc --address localhost:50051 --mongodb-uri mongodb://localhost:27017
 ```
 
+### Running with Docker
+
+Release images are published for `linux/amd64` and `linux/arm64`:
+
+```bash
+docker run -p 50051:50051 -p 9090:9090 \
+  -e MONGODB_URI=mongodb://host.docker.internal:27017 \
+  ghcr.io/mongorpc/mongorpc:1
+```
+
+Or build locally with `docker build -t mongorpc .`.
+
 ### Configuration
 
 | Flag | Environment | Default | Description |
