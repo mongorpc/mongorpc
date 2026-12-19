@@ -296,7 +296,7 @@ func decodeDoc(raw bson.Raw) (bson.M, error) {
 func watchPipeline(stages []*mongorpcv1.PipelineStage, trusted bool) (bson.A, error) {
 	pipeline := bson.A{}
 	for _, stage := range stages {
-		if _, isMatch := stage.GetStageType().(*mongorpcv1.PipelineStage_Match); !isMatch && !trusted {
+		if !trusted && !isMatchStage(stage) {
 			return nil, status.Error(codes.InvalidArgument, "watch pipelines may only contain $match stages")
 		}
 		stageDoc, err := pipelineStageToBSON(stage)
@@ -306,6 +306,20 @@ func watchPipeline(stages []*mongorpcv1.PipelineStage, trusted bool) (bson.A, er
 		pipeline = append(pipeline, stageDoc)
 	}
 	return pipeline, nil
+}
+
+// isMatchStage reports whether a stage is a $match, either typed or as a raw
+// stage whose only key is "$match" (which is how the Go SDK sends it).
+func isMatchStage(stage *mongorpcv1.PipelineStage) bool {
+	switch st := stage.GetStageType().(type) {
+	case *mongorpcv1.PipelineStage_Match:
+		return true
+	case *mongorpcv1.PipelineStage_Raw:
+		fields := st.Raw.GetFields()
+		_, ok := fields["$match"]
+		return ok && len(fields) == 1
+	}
+	return false
 }
 
 // changeStreamOptions builds driver options from the request. fullDocument is

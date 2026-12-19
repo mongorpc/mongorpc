@@ -52,4 +52,4 @@ set to the changed document (`fullDocument`, looked up for updates; only
 `_id` for deletes). Changes the caller may not read are dropped.
 
 Callers that are subject to rules may send only `$match` stages in
-`WatchRequest.pipeline`. Verified admins may send any stage.
+`WatchRequest.pipeline` (typed, or a raw stage whose only key is `$match`). Verified admins may send any stage.

@@ -43,6 +43,19 @@ func TestWatchPipeline(t *testing.T) {
 	if _, err := watchPipeline([]*mongorpcv1.PipelineStage{match, raw}, false); status.Code(err) != codes.InvalidArgument {
 		t.Fatalf("raw stage for ruled caller: got %v, want InvalidArgument", err)
 	}
+	rawMatch := &mongorpcv1.PipelineStage{StageType: &mongorpcv1.PipelineStage_Raw{Raw: &mongorpcv1.MapValue{Fields: map[string]*mongorpcv1.Value{
+		"$match": {ValueType: &mongorpcv1.Value_MapValue{MapValue: &mongorpcv1.MapValue{}}},
+	}}}}
+	if _, err := watchPipeline([]*mongorpcv1.PipelineStage{rawMatch}, false); err != nil {
+		t.Fatalf("raw $match should be allowed: %v", err)
+	}
+	rawMatchPlus := &mongorpcv1.PipelineStage{StageType: &mongorpcv1.PipelineStage_Raw{Raw: &mongorpcv1.MapValue{Fields: map[string]*mongorpcv1.Value{
+		"$match":     {ValueType: &mongorpcv1.Value_MapValue{MapValue: &mongorpcv1.MapValue{}}},
+		"$addFields": {ValueType: &mongorpcv1.Value_MapValue{MapValue: &mongorpcv1.MapValue{}}},
+	}}}}
+	if _, err := watchPipeline([]*mongorpcv1.PipelineStage{rawMatchPlus}, false); status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("raw stage with extra keys: got %v", err)
+	}
 }
 
 func TestChangeStreamOptions(t *testing.T) {
