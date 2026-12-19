@@ -15,7 +15,7 @@ A high-performance gRPC proxy for MongoDB, enabling seamless database access fro
 - ✅ **Transactions** - ACID transaction support
 - ✅ **Change Streams** - Real-time data change notifications
 - ✅ **API-Key Authentication** - Enabled with `--api-keys`
-- 🚧 **Security Rules (preview)** - Per-collection access rules written in CEL. Not yet enforced on streaming RPCs or every write RPC, so do not rely on them alone to protect data
+- ✅ **Security Rules** - Per-collection access rules written in CEL, enforced on every RPC; read rules are checked per document ([docs/rules.md](docs/rules.md))
 - ✅ **MCP server for AI agents** - Built-in, stateless [Model Context Protocol](docs/mcp.md) endpoint (`--mcp`), gated by the same auth and rules
 - ✅ **Resumable subscriptions** - `Watch` streams carry resume tokens and heartbeats, so clients reconnect without missing changes ([docs/watch.md](docs/watch.md))
 - ✅ **Observability** - OpenTelemetry tracing, Prometheus metrics, health checks and rate limiting

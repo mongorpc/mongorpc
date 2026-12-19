@@ -17,7 +17,6 @@ import (
 
 	mongorpcv1 "github.com/mongorpc/mongorpc/gen/mongorpc/v1"
 	"github.com/mongorpc/mongorpc/internal/auth"
-	"github.com/mongorpc/mongorpc/internal/rules"
 )
 
 // Aggregate runs an aggregation pipeline with streaming results.
@@ -140,11 +139,16 @@ func (s *Server) RunQuery(req *mongorpcv1.RunQueryRequest, stream mongorpcv1.Mon
 	}
 	defer cursor.Close(ctx)
 
+	canRead := s.docReadCheck(ctx, req.Query.Database, req.Query.Collection)
+
 	// Stream results
 	for cursor.Next(ctx) {
-		var result bson.M
-		if err := cursor.Decode(&result); err != nil {
+		result, err := decodeDoc(cursor.Current)
+		if err != nil {
 			return status.Errorf(codes.Internal, "failed to decode document: %v", err)
+		}
+		if !canRead(result) {
+			continue
 		}
 
 		doc, err := bsonToDocument(result)
@@ -268,10 +272,15 @@ func (s *Server) Watch(req *mongorpcv1.WatchRequest, stream mongorpcv1.MongoRPC_
 	}
 }
 
-// decodeChange decodes a change stream document with every nested document
-// as a bson.M, which is what the rules engine and bsonToDocument expect. The
-// driver's default would decode fullDocument and documentKey as bson.D.
+// decodeChange decodes a change stream document; see decodeDoc.
 func decodeChange(raw bson.Raw) (bson.M, error) {
+	return decodeDoc(raw)
+}
+
+// decodeDoc decodes a document with every nested document as a bson.M,
+// which is what the rules engine and bsonToDocument expect. The driver's
+// default decodes nested documents as bson.D.
+func decodeDoc(raw bson.Raw) (bson.M, error) {
 	dec := bson.NewDecoder(bson.NewDocumentReader(bytes.NewReader(raw)))
 	dec.DefaultDocumentM()
 	var change bson.M
@@ -396,20 +405,7 @@ func (s *Server) changeAllowed(ctx context.Context, req *mongorpcv1.WatchRequest
 		}
 	}
 
-	ruleReq := &rules.Request{
-		Operation:    rules.OpRead,
-		Database:     req.Database,
-		Collection:   req.Collection,
-		ExistingData: resource,
-	}
-	rules.ApplyPrincipal(ruleReq, principal)
-
-	allowed, err := s.rules.Evaluate(ctx, ruleReq)
-	if err != nil {
-		slog.Error("Rule evaluation error", "error", err)
-		return false // fail shut
-	}
-	return allowed
+	return s.ruleAllowsRead(ctx, req.Database, req.Collection, principal, resource)
 }
 
 // changeToEvent converts a decoded change stream document to a ChangeEvent.
@@ -469,6 +465,8 @@ func (s *Server) BatchGetDocuments(req *mongorpcv1.BatchGetDocumentsRequest, str
 	// Get collection
 	coll := s.db.Client().Database(req.Database).Collection(req.Collection)
 
+	canRead := s.docReadCheck(ctx, req.Database, req.Collection)
+
 	// Process each ID
 	for _, id := range req.Ids {
 		if id == nil || id.Hex == "" {
@@ -488,7 +486,14 @@ func (s *Server) BatchGetDocuments(req *mongorpcv1.BatchGetDocumentsRequest, str
 
 		filter := bson.D{{Key: "_id", Value: objectID}}
 		var result bson.M
-		err = coll.FindOne(ctx, filter).Decode(&result)
+		raw, err := coll.FindOne(ctx, filter).Raw()
+		if err == nil {
+			result, err = decodeDoc(raw)
+		}
+		if err == nil && !canRead(result) {
+			// Unreadable documents are reported like missing ones.
+			err = errNotReadable
+		}
 		if err != nil {
 			// Send as missing
 			if err := stream.Send(&mongorpcv1.BatchGetDocumentsResponse{

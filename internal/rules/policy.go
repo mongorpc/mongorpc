@@ -18,6 +18,11 @@ type Check struct {
 	Collection string
 	DocumentID string
 	Incoming   map[string]interface{}
+	// PerDocument marks a read whose rule is evaluated by the handler
+	// against each document it returns, with `existing` set to that
+	// document. The interceptor does not evaluate it: without the document
+	// a rule such as `existing.owner == auth.userId` cannot be decided.
+	PerDocument bool
 }
 
 // mongoRPCService is the method prefix of the MongoRPC service.
@@ -55,13 +60,16 @@ func PlanChecks(fullMethod string, req interface{}) (checks []Check, ok bool) {
 	one := func(op Operation, db, coll string) []Check {
 		return []Check{{Operation: op, Database: db, Collection: coll}}
 	}
+	perDoc := func(db, coll string) []Check {
+		return []Check{{Operation: OpRead, Database: db, Collection: coll, PerDocument: true}}
+	}
 
 	switch r := req.(type) {
 	// Single-document CRUD.
 	case *mongorpcv1.GetDocumentRequest:
-		return expect(method, "GetDocument", []Check{{Operation: OpRead, Database: r.GetDatabase(), Collection: r.GetCollection(), DocumentID: r.GetId().GetHex()}})
+		return expect(method, "GetDocument", []Check{{Operation: OpRead, Database: r.GetDatabase(), Collection: r.GetCollection(), DocumentID: r.GetId().GetHex(), PerDocument: true}})
 	case *mongorpcv1.ListDocumentsRequest:
-		return expect(method, "ListDocuments", one(OpRead, r.GetDatabase(), r.GetCollection()))
+		return expect(method, "ListDocuments", perDoc(r.GetDatabase(), r.GetCollection()))
 	case *mongorpcv1.CreateDocumentRequest:
 		return expect(method, "CreateDocument", []Check{{Operation: OpCreate, Database: r.GetDatabase(), Collection: r.GetCollection(), Incoming: documentToMap(r.GetDocument())}})
 	case *mongorpcv1.UpdateDocumentRequest:
@@ -71,10 +79,10 @@ func PlanChecks(fullMethod string, req interface{}) (checks []Check, ok bool) {
 
 	// Reads and queries.
 	case *mongorpcv1.BatchGetDocumentsRequest:
-		return expect(method, "BatchGetDocuments", one(OpRead, r.GetDatabase(), r.GetCollection()))
+		return expect(method, "BatchGetDocuments", perDoc(r.GetDatabase(), r.GetCollection()))
 	case *mongorpcv1.RunQueryRequest:
 		q := r.GetQuery()
-		return expect(method, "RunQuery", one(OpRead, q.GetDatabase(), q.GetCollection()))
+		return expect(method, "RunQuery", perDoc(q.GetDatabase(), q.GetCollection()))
 	case *mongorpcv1.AggregateRequest:
 		p := r.GetPipeline()
 		checks := one(OpRead, p.GetDatabase(), p.GetCollection())
@@ -85,7 +93,7 @@ func PlanChecks(fullMethod string, req interface{}) (checks []Check, ok bool) {
 	case *mongorpcv1.DistinctRequest:
 		return expect(method, "Distinct", one(OpRead, r.GetDatabase(), r.GetCollection()))
 	case *mongorpcv1.WatchRequest:
-		return expect(method, "Watch", one(OpRead, r.GetDatabase(), r.GetCollection()))
+		return expect(method, "Watch", perDoc(r.GetDatabase(), r.GetCollection()))
 	case *mongorpcv1.WatchDatabaseRequest:
 		// A database-wide change stream sees every collection, so it cannot
 		// be scoped by per-collection rules.

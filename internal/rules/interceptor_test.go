@@ -255,3 +255,25 @@ func TestStreamRulesInterceptor_Enforces(t *testing.T) {
 	}
 	wantCode(t, run("private"), codes.PermissionDenied)
 }
+
+func TestRulesInterceptor_PerDocumentReads(t *testing.T) {
+	e := newEngine(t, RuleConfig{Path: "d/c", Operation: "read", Allow: "existing.owner == auth.userId"})
+	ctx := auth.WithPrincipal(context.Background(), &auth.Principal{Method: auth.MethodJWT, UserID: "alice"})
+
+	// Document reads are left to the handler, which checks each document.
+	for method, req := range map[string]interface{}{
+		"GetDocument":   &mongorpcv1.GetDocumentRequest{Database: "d", Collection: "c", Id: &mongorpcv1.ObjectId{Hex: "x"}},
+		"ListDocuments": &mongorpcv1.ListDocumentsRequest{Database: "d", Collection: "c"},
+	} {
+		if err := callUnary(t, e, ctx, svc+method, req); err != nil {
+			t.Fatalf("%s: %v", method, err)
+		}
+	}
+	// Aggregate-style reads have no document to decide on: denied, not an internal error.
+	wantCode(t, callUnary(t, e, ctx, svc+"CountDocuments", &mongorpcv1.CountDocumentsRequest{Database: "d", Collection: "c"}), codes.PermissionDenied)
+}
+
+func TestRulesInterceptor_DocumentIndependentReadRuleStillDeniesEarly(t *testing.T) {
+	e := newEngine(t, RuleConfig{Path: "d/c", Operation: "read", Allow: "auth.userId != ''"})
+	wantCode(t, callUnary(t, e, context.Background(), svc+"ListDocuments", &mongorpcv1.ListDocumentsRequest{Database: "d", Collection: "c"}), codes.PermissionDenied)
+}

@@ -167,3 +167,28 @@ func TestEngine_LoadConfig(t *testing.T) {
 		t.Error("expected allow for public collection")
 	}
 }
+
+func TestNeedsDocument(t *testing.T) {
+	e, err := NewEngine()
+	if err != nil {
+		t.Fatal(err)
+	}
+	must := func(path, op, expr string) {
+		if err := e.AddRule(path, op, expr); err != nil {
+			t.Fatal(err)
+		}
+	}
+	must("d/owned", "read", "existing.owner == auth.userId")
+	must("d/open", "read", `auth.userId != "" && request.collection == "existing"`)
+	must("*/*", "read", "has(existing.public) && existing.public")
+
+	cases := map[string]bool{"owned": true, "open": false, "other": true}
+	for coll, want := range cases {
+		if got := e.NeedsDocument(&Request{Database: "d", Collection: coll, Operation: OpRead}); got != want {
+			t.Errorf("%s: got %v, want %v", coll, got, want)
+		}
+	}
+	if e.NeedsDocument(&Request{Database: "d", Collection: "owned", Operation: OpCreate}) {
+		t.Error("no create rule: should not need a document")
+	}
+}
