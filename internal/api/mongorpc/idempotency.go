@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"log/slog"
+	"math"
 	"sync"
 	"time"
 
@@ -54,6 +55,19 @@ func (s *Server) idempotencyTTL() time.Duration {
 	return s.idem.ttl
 }
 
+// ttlSeconds converts the TTL to the int32 seconds a TTL index takes,
+// clamped to at least one second and at most math.MaxInt32.
+func ttlSeconds(ttl time.Duration) int32 {
+	secs := int64(ttl / time.Second)
+	switch {
+	case secs < 1:
+		return 1
+	case secs > math.MaxInt32:
+		return math.MaxInt32
+	}
+	return int32(secs)
+}
+
 // idempotencyRecord is what is stored per key. The response is stored
 // without document contents, so the collection holds only ids, counts and
 // hashes.
@@ -85,7 +99,7 @@ func (s *Server) ensureIdempotencyIndex(ctx context.Context) {
 	}
 	_, err := s.idempotencyCollection().Indexes().CreateOne(ctx, mongo.IndexModel{
 		Keys:    bson.D{{Key: "created_at", Value: 1}},
-		Options: options.Index().SetName("created_at_ttl").SetExpireAfterSeconds(int32(ttl / time.Second)),
+		Options: options.Index().SetName("created_at_ttl").SetExpireAfterSeconds(ttlSeconds(ttl)),
 	})
 	if err != nil {
 		// An index with another TTL already exists; change it in place.
@@ -180,7 +194,11 @@ func runIdempotent[Resp proto.Message](
 		return r, nil
 	})
 	if txErr == nil {
-		return out.(Resp), false, nil
+		r, ok := out.(Resp)
+		if !ok {
+			return resp, false, status.Errorf(codes.Internal, "unexpected idempotent result type %T", out)
+		}
+		return r, false, nil
 	}
 
 	// A request with the same key may have committed first; if so, its result wins.

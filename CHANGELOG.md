@@ -4,6 +4,11 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+- `Watch` rejects a `start_at_operation_time` with negative or too-large seconds or a negative increment with `InvalidArgument`, instead of wrapping it into a different oplog time. `cluster_time` is left off an event whose increment does not fit in `nanos`.
+- `--idempotency-ttl` is clamped to between 1 second and about 68 years when building the TTL index, so a sub-second or huge value no longer expires keys immediately or overflows.
+- Checked type assertions and an explicit ignored error on change-stream close (static analysis findings from 2.0.0).
+
 ## [2.0.0] - 2026-12-19
 
 ### Added
