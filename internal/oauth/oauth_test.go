@@ -201,10 +201,15 @@ func TestNewValidates(t *testing.T) {
 		"http jwks":       {Issuer: "https://as.example.com", Resource: resource, JWKSURL: "http://keys.example.com"},
 		"quoted scope":    {Issuer: "https://as.example.com", Resource: resource, Scopes: []string{`a"`}},
 		"query in issuer": {Issuer: "https://as.example.com?x=1", Resource: resource},
+		"space in path":   {Issuer: "https://as.example.com", Resource: "https://db.example.com/my%20server/mcp"},
+		"brace in path":   {Issuer: "https://as.example.com", Resource: "https://db.example.com/{x}/mcp"},
 	} {
 		if _, err := oauth.New(cfg); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
+	}
+	if _, err := oauth.New(oauth.Config{Issuer: "https://as.example.com", Resource: resource, JWKSURL: "https://as.example.com/keys?appid=1"}); err != nil {
+		t.Errorf("JWKS URL with query: %v", err)
 	}
 	if _, err := oauth.New(oauth.Config{Issuer: "http://127.0.0.1:9000", Resource: "http://localhost:50051/mcp"}); err != nil {
 		t.Errorf("loopback http: %v", err)
@@ -248,5 +253,28 @@ func TestMetadata(t *testing.T) {
 	}
 	if strings.Contains(v.Challenge(""), "error=") {
 		t.Error("challenge without credentials carries an error code")
+	}
+}
+
+func TestFailedFetchIsThrottled(t *testing.T) {
+	key := oauthtest.NewRSAKey(t, "k")
+	as := oauthtest.New(t, key)
+	// The key set is unreachable: every fetch fails.
+	v := newVerifier(t, as, func(c *oauth.Config) { c.JWKSURL = as.URL + "/missing" })
+	now := time.Now()
+	oauth.SetClock(v, func() time.Time { return now })
+	tok := as.Token(t, key, jwt.MapClaims{"sub": "a", "aud": resource})
+	for range 3 {
+		if _, err := v.Verify(context.Background(), tok); !errors.Is(err, oauth.ErrInvalidToken) {
+			t.Fatalf("err = %v", err)
+		}
+	}
+	if n := as.MissingFetches.Load(); n != 1 {
+		t.Errorf("fetched %d times within the retry interval, want 1", n)
+	}
+	now = now.Add(2 * time.Minute)
+	_, _ = v.Verify(context.Background(), tok)
+	if n := as.MissingFetches.Load(); n != 2 {
+		t.Errorf("fetched %d times after the retry interval, want 2", n)
 	}
 }

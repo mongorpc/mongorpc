@@ -70,9 +70,10 @@ func (s *keySet) key(ctx context.Context, kid string) (crypto.PublicKey, error) 
 			return k, nil
 		}
 	}
-	// Refetch when the cache is stale, or when the key is unknown and we
-	// have not tried recently.
-	if stale || now.Sub(s.lastTry) >= s.minRefetch {
+	// Refetch when the cache is stale or the key is unknown, but at most
+	// once per minRefetch, so an unreachable server or made-up key IDs do
+	// not turn every request into a fetch. The first fetch always runs.
+	if s.lastTry.IsZero() || now.Sub(s.lastTry) >= s.minRefetch {
 		s.lastTry = now
 		keys, err := s.fetch(ctx)
 		if err != nil {
@@ -83,6 +84,9 @@ func (s *keySet) key(ctx context.Context, kid string) (crypto.PublicKey, error) 
 		} else {
 			s.keys, s.fetchedAt = keys, now
 		}
+	}
+	if s.keys == nil {
+		return nil, errors.New("signing keys are not available yet")
 	}
 	if k, ok := s.lookup(kid); ok {
 		return k, nil

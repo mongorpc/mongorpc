@@ -28,6 +28,9 @@ import (
 	"github.com/mongorpc/mongorpc/internal/auth"
 )
 
+// safePathChars are the characters allowed in the resource URL's path.
+const safePathChars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~/"
+
 // MetadataPrefix is the well-known path of protected resource metadata.
 const MetadataPrefix = "/.well-known/oauth-protected-resource"
 
@@ -99,17 +102,17 @@ func New(cfg Config) (*Verifier, error) {
 	if cfg.Issuer == "" {
 		return nil, errors.New("oauth: issuer is required")
 	}
-	if err := checkURL("issuer", cfg.Issuer); err != nil {
+	if err := checkURL("issuer", cfg.Issuer, false); err != nil {
 		return nil, err
 	}
 	if cfg.Resource == "" {
 		return nil, errors.New("oauth: resource URL is required (the public URL of the MCP endpoint)")
 	}
-	if err := checkURL("resource", cfg.Resource); err != nil {
+	if err := checkURL("resource", cfg.Resource, false); err != nil {
 		return nil, err
 	}
 	if cfg.JWKSURL != "" {
-		if err := checkURL("JWKS URL", cfg.JWKSURL); err != nil {
+		if err := checkURL("JWKS URL", cfg.JWKSURL, true); err != nil {
 			return nil, err
 		}
 	}
@@ -131,6 +134,11 @@ func New(cfg Config) (*Verifier, error) {
 	if err != nil {
 		return nil, fmt.Errorf("oauth: resource: %w", err)
 	}
+	// The metadata is served at a path derived from the resource path, so
+	// keep that path to characters that are literal in a ServeMux pattern.
+	if strings.Trim(resourceURL.Path, safePathChars) != "" || strings.Contains(resourceURL.Path, "//") {
+		return nil, fmt.Errorf("oauth: resource %q: path may only use letters, digits and - . _ ~ /", cfg.Resource)
+	}
 	v := &Verifier{cfg: cfg, audience: cfg.Audience, resourceURL: resourceURL, now: time.Now, jwksURL: cfg.JWKSURL}
 	if v.audience == "" {
 		v.audience = cfg.Resource
@@ -145,14 +153,15 @@ func New(cfg Config) (*Verifier, error) {
 	return v, nil
 }
 
-// checkURL requires an absolute https URL without a fragment. Plain http
-// is allowed for loopback hosts, for local development.
-func checkURL(name, raw string) error {
+// checkURL requires an absolute https URL without a fragment, and without
+// a query unless allowQuery is set (some providers' JWKS URLs carry one).
+// Plain http is allowed for loopback hosts, for local development.
+func checkURL(name, raw string, allowQuery bool) error {
 	u, err := url.Parse(raw)
 	if err != nil {
 		return fmt.Errorf("oauth: %s: %w", name, err)
 	}
-	if u.Host == "" || u.Fragment != "" || u.RawQuery != "" {
+	if u.Host == "" || u.Fragment != "" || (u.RawQuery != "" && !allowQuery) {
 		return fmt.Errorf("oauth: %s %q must be an absolute URL without query or fragment", name, raw)
 	}
 	switch u.Scheme {
@@ -185,7 +194,7 @@ func (v *Verifier) keySetURL(ctx context.Context) (string, error) {
 	if meta == nil || meta.JWKSURI == "" {
 		return "", fmt.Errorf("authorization server %s publishes no jwks_uri; set the JWKS URL", v.cfg.Issuer)
 	}
-	if err := checkURL("jwks_uri", meta.JWKSURI); err != nil {
+	if err := checkURL("jwks_uri", meta.JWKSURI, true); err != nil {
 		return "", err
 	}
 	v.jwksURL = meta.JWKSURI

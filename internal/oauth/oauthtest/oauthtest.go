@@ -64,6 +64,8 @@ type Server struct {
 	URL string
 	// JWKSFetches counts requests for the key set.
 	JWKSFetches atomic.Int32
+	// MissingFetches counts requests for /missing, which always fails.
+	MissingFetches atomic.Int32
 
 	mu   sync.Mutex
 	keys []*Key
@@ -92,6 +94,10 @@ func New(t testing.TB, keys ...*Key) *Server {
 		s.JWKSFetches.Add(1)
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(s.jwks())
+	})
+	mux.HandleFunc("/missing", func(w http.ResponseWriter, _ *http.Request) {
+		s.MissingFetches.Add(1)
+		http.Error(w, "unavailable", http.StatusServiceUnavailable)
 	})
 	return s
 }
