@@ -6,7 +6,7 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 - **Resumable subscriptions.** `Watch` sends an event-less response with its starting resume token as soon as it opens, and a heartbeat with the latest post-batch token whenever it has sent nothing for `--watch-heartbeat` (default 10s), including while rules are dropping events. Reconnecting with `resume_after` set to the last token delivers every missed change. `start_after` and `start_at_operation_time` are now honoured, and events carry `cluster_time` (oplog seconds, increment in `nanos`).
-- `OutOfRange` from `Watch` means the resume point has left the oplog (`ChangeStreamHistoryLost`, `ChangeStreamFatalError`, `InvalidResumeToken`): the client must re-read its data, then watch again.
+- `OutOfRange` from `Watch` means the resume point has left the oplog (`ChangeStreamHistoryLost`, `ChangeStreamFatalError`, `InvalidResumeToken`): the client drops its token, watches again without a start point, and re-reads its data once the new stream sends its first response.
 - Integration tests against a MongoDB replica set run in CI.
 
 - `docs/rules.md` documents the rules variables and how reads are checked.
