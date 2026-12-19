@@ -3,8 +3,9 @@
 Rules are CEL expressions, one per collection and operation, loaded from a
 YAML file with `--rules`. A request is allowed only when its rule returns
 `true`; operations without a rule fall back to the default, which is deny.
-Verified admins (admin key and secret, or a JWT with `admin: true`) bypass
-rules.
+Verified admins (admin key and secret, or a JWT signed with `--jwt-secret`
+that has `admin: true`) bypass rules. Access tokens from an external OAuth
+issuer (`--oauth-issuer`) never grant admin, whatever their claims say.
 
 ```yaml
 rules:
@@ -21,6 +22,7 @@ rules:
 | Variable | Contents |
 | --- | --- |
 | `auth.userId`, `auth.email`, `auth.isAdmin`, `auth.claims` | From the verified JWT (`sub`, `email`, `admin`, all claims). Empty for anonymous callers. |
+| `auth.scopes` | Scopes granted to an OAuth access token (from `scope` or `scp`), as a list. Empty for other callers, so `"todos:write" in auth.scopes` is always safe to write. |
 | `request.database`, `request.collection`, `request.documentId`, `request.operation` | The request. |
 | `incoming` | The document or update being written. |
 | `existing` | The stored document a read returns (see below). |

@@ -18,6 +18,9 @@ const (
 	MethodJWT Method = "jwt"
 	// MethodAdminKey is the server-configured admin key/secret pair.
 	MethodAdminKey Method = "admin_key"
+	// MethodOAuth is an access token from an external OAuth authorization
+	// server, verified against its published keys. It never grants admin.
+	MethodOAuth Method = "oauth"
 )
 
 // Principal is the verified identity of a caller.
@@ -26,7 +29,9 @@ type Principal struct {
 	UserID  string
 	Email   string
 	IsAdmin bool
-	Claims  map[string]interface{}
+	// Scopes are the OAuth scopes granted to the token, if any.
+	Scopes []string
+	Claims map[string]interface{}
 }
 
 type principalKey struct{}

@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+- **OAuth for MCP clients.** With `--oauth-issuer` and `--oauth-resource`, MongoRPC acts as an OAuth 2.1 resource server as the MCP authorization specification (2026-07-28) requires: it serves Protected Resource Metadata (RFC 9728) at `/.well-known/oauth-protected-resource/mcp`, answers unauthenticated `/mcp` requests with `401` and a `WWW-Authenticate` challenge carrying `resource_metadata` and `scope`, and answers tokens missing a required scope (`--oauth-scopes`) with `403 insufficient_scope`. Clients such as Claude, ChatGPT, Cursor and VS Code can then sign users in through your identity provider without a pasted token. See [docs/mcp.md](docs/mcp.md#oauth).
+- Access tokens from the external issuer are verified against its JWKS (RS*, PS*, ES*, EdDSA; discovered from the issuer's metadata or set with `--oauth-jwks-url`), must name this server as audience (RFC 8707, or `--oauth-audience`), and are accepted by the whole API, not only `/mcp`. Keys are cached and refetched on rotation. Tokens map to `auth.userId`, `auth.email` and `auth.claims` as before, never grant admin, and their scopes are available to rules as the new `auth.scopes` list.
+
 ### Fixed
 - `Watch` rejects a `start_at_operation_time` with negative or too-large seconds or a negative increment with `InvalidArgument`, instead of wrapping it into a different oplog time. `cluster_time` is left off an event whose increment is outside the protobuf `nanos` range (over 999,999,999), so JSON encoding cannot fail on it.
 - `--idempotency-ttl` is clamped to between 1 second and about 68 years when creating or updating (collMod) the TTL index, so a sub-second or huge value no longer expires keys immediately or overflows.

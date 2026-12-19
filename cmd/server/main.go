@@ -32,6 +32,7 @@ import (
 	"github.com/mongorpc/mongorpc/internal/config"
 	"github.com/mongorpc/mongorpc/internal/mcpserver"
 	"github.com/mongorpc/mongorpc/internal/middleware"
+	"github.com/mongorpc/mongorpc/internal/oauth"
 	"github.com/mongorpc/mongorpc/internal/observability"
 	"github.com/mongorpc/mongorpc/internal/repository/mongodb"
 	"github.com/mongorpc/mongorpc/internal/rules"
@@ -116,6 +117,31 @@ func main() {
 				Name:    "jwt-audience",
 				Usage:   "Required JWT audience (aud claim), if set",
 				EnvVars: []string{"MONGORPC_JWT_AUDIENCE"},
+			},
+			&cli.StringFlag{
+				Name:    "oauth-issuer",
+				Usage:   "Issuer URL of an external OAuth authorization server whose access tokens (RS/PS/ES/EdDSA, via JWKS) are accepted; enables MCP OAuth discovery",
+				EnvVars: []string{"MONGORPC_OAUTH_ISSUER"},
+			},
+			&cli.StringFlag{
+				Name:    "oauth-resource",
+				Usage:   "Public URL of the MCP endpoint (e.g. https://db.example.com/mcp); tokens must be issued for it. Required with --oauth-issuer",
+				EnvVars: []string{"MONGORPC_OAUTH_RESOURCE"},
+			},
+			&cli.StringFlag{
+				Name:    "oauth-audience",
+				Usage:   "Required aud claim of OAuth access tokens, if the authorization server cannot use the resource URL (defaults to --oauth-resource)",
+				EnvVars: []string{"MONGORPC_OAUTH_AUDIENCE"},
+			},
+			&cli.StringFlag{
+				Name:    "oauth-jwks-url",
+				Usage:   "JWKS URL of the authorization server (discovered from the issuer's metadata when empty)",
+				EnvVars: []string{"MONGORPC_OAUTH_JWKS_URL"},
+			},
+			&cli.StringSliceFlag{
+				Name:    "oauth-scopes",
+				Usage:   "Scopes every OAuth access token must carry; advertised to MCP clients",
+				EnvVars: []string{"MONGORPC_OAUTH_SCOPES"},
 			},
 			&cli.IntFlag{
 				Name:    "circuit-breaker-threshold",
@@ -259,20 +285,38 @@ func run(c *cli.Context) error {
 	// neither API keys nor a JWT secret are configured.
 	apiKeys := c.StringSlice("api-keys")
 	jwtSecret := c.String("jwt-secret")
+	var oauthVerifier *oauth.Verifier
+	if issuer := c.String("oauth-issuer"); issuer != "" {
+		oauthVerifier, err = oauth.New(oauth.Config{
+			Issuer:                issuer,
+			Resource:              c.String("oauth-resource"),
+			Audience:              c.String("oauth-audience"),
+			JWKSURL:               c.String("oauth-jwks-url"),
+			Scopes:                c.StringSlice("oauth-scopes"),
+			ResourceDocumentation: "https://github.com/mongorpc/mongorpc/blob/main/docs/mcp.md",
+		})
+		if err != nil {
+			return err
+		}
+		slog.Info("OAuth access tokens enabled", "issuer", issuer, "resource", oauthVerifier.Resource())
+	} else if c.String("oauth-resource") != "" {
+		return fmt.Errorf("--oauth-resource needs --oauth-issuer")
+	}
 	authConfig := &middleware.AuthConfig{
 		APIKeys:        apiKeys,
 		JWTSecret:      jwtSecret,
 		JWTIssuer:      c.String("jwt-issuer"),
 		JWTAudience:    c.String("jwt-audience"),
+		OAuth:          oauthVerifier,
 		AdminKey:       c.String("admin-key"),
 		AdminSecret:    c.String("admin-secret"),
-		AllowAnonymous: len(apiKeys) == 0 && jwtSecret == "",
+		AllowAnonymous: len(apiKeys) == 0 && jwtSecret == "" && oauthVerifier == nil,
 		SkipMethods:    []string{}, // Add methods to skip auth
 	}
 	unaryChain = append(unaryChain, middleware.AuthInterceptor(authConfig))
 	streamChain = append(streamChain, middleware.StreamAuthInterceptor(authConfig))
 	if authConfig.AllowAnonymous {
-		slog.Warn("No API keys or JWT secret configured: unauthenticated requests are allowed")
+		slog.Warn("No API keys, JWT secret or OAuth issuer configured: unauthenticated requests are allowed")
 	} else {
 		slog.Info("Authentication enabled", "num_keys", len(apiKeys), "jwt", jwtSecret != "")
 	}
@@ -359,12 +403,23 @@ func run(c *cli.Context) error {
 		mcpServer := mcpserver.New(mcpserver.Config{
 			Conn:            localChannel,
 			Auth:            middleware.NewAuthenticator(authConfig),
+			OAuth:           oauthVerifier,
 			DefaultDatabase: cfg.MongoDBDatabase,
 			AllowWrites:     c.Bool("mcp-allow-writes"),
 			MaxResults:      c.Int("mcp-max-results"),
 			Version:         c.App.Version,
 		})
 		routes = append(routes, transport.Route{Pattern: mcpserver.Path, Handler: mcpServer.Handler()})
+		if oauthVerifier != nil {
+			// RFC 9728 metadata at the path-specific location, and at the
+			// root for clients that only look there.
+			meta := oauthVerifier.MetadataHandler()
+			routes = append(routes, transport.Route{Pattern: oauthVerifier.MetadataPath(), Handler: meta})
+			if oauthVerifier.MetadataPath() != oauth.MetadataPrefix {
+				routes = append(routes, transport.Route{Pattern: oauth.MetadataPrefix, Handler: meta})
+			}
+			slog.Info("MCP OAuth discovery enabled", "metadata", oauthVerifier.MetadataURL())
+		}
 		slog.Info("MCP endpoint enabled", "path", mcpserver.Path, "writes", c.Bool("mcp-allow-writes"))
 	}
 

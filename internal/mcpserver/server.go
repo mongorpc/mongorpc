@@ -20,12 +20,14 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/wrapperspb"
 
 	mongorpcv1 "github.com/mongorpc/mongorpc/gen/mongorpc/v1"
 	"github.com/mongorpc/mongorpc/internal/middleware"
+	"github.com/mongorpc/mongorpc/internal/oauth"
 )
 
 // Path is where the MCP endpoint is served.
@@ -57,6 +59,11 @@ type Config struct {
 	// Auth verifies credentials before any MCP message is processed, so
 	// unauthenticated callers get HTTP 401 rather than a tool list.
 	Auth *middleware.Authenticator
+	// OAuth, when set, makes authentication failures carry an RFC 9728
+	// challenge that points MCP clients at the protected resource metadata,
+	// so they can find the authorization server and sign the user in. It
+	// should be the verifier Auth uses.
+	OAuth *oauth.Verifier
 	// DefaultDatabase is used when a tool call names no database.
 	DefaultDatabase string
 	// AllowWrites registers the insert, update and delete tools. Rules
@@ -120,13 +127,34 @@ func (s *Server) Handler() http.Handler {
 		if s.cfg.Auth != nil {
 			ctx := metadata.NewIncomingContext(r.Context(), headerMetadata(r.Header))
 			if _, err := s.cfg.Auth.Authenticate(ctx, Path); err != nil {
-				w.Header().Set("WWW-Authenticate", `Bearer realm="mongorpc"`)
-				http.Error(w, status.Convert(err).Message(), http.StatusUnauthorized)
+				s.refuse(w, r, status.Convert(err))
 				return
 			}
 		}
 		h.ServeHTTP(w, r)
 	})
+}
+
+// refuse answers a request whose credentials failed: 403 with an
+// insufficient_scope challenge when the token lacks a required scope, else
+// 401. Without OAuth the challenge only names the realm.
+func (s *Server) refuse(w http.ResponseWriter, r *http.Request, st *status.Status) {
+	code := http.StatusUnauthorized
+	challenge := `Bearer realm="mongorpc"`
+	if s.cfg.OAuth != nil {
+		errCode := ""
+		switch {
+		case st.Code() == codes.PermissionDenied:
+			code, errCode = http.StatusForbidden, "insufficient_scope"
+		case r.Header.Get("Authorization") != "":
+			// RFC 6750 section 3.1: no error code when no credentials
+			// were sent.
+			errCode = "invalid_token"
+		}
+		challenge = s.cfg.OAuth.Challenge(errCode)
+	}
+	w.Header().Set("WWW-Authenticate", challenge)
+	http.Error(w, st.Message(), code)
 }
 
 func headerMetadata(h http.Header) metadata.MD {

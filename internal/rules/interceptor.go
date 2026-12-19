@@ -123,6 +123,7 @@ func ApplyPrincipal(req *Request, p *auth.Principal) {
 	req.UserID = p.UserID
 	req.UserEmail = p.Email
 	req.IsAdmin = p.IsAdmin
+	req.Scopes = p.Scopes
 	req.Claims = p.Claims
 }
 
