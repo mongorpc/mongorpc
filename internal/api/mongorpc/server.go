@@ -33,6 +33,7 @@ type Server struct {
 	adminSecret string
 
 	watchHeartbeat time.Duration
+	preImages      preImageState
 	idem           idempotencyState
 }
 

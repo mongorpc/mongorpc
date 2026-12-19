@@ -89,6 +89,7 @@ Or build locally with `docker build -t mongorpc .`.
 | `--debug` | `DEBUG` | `false` | Enable debug logging |
 | `--cors-origins` | `CORS_ORIGINS` | (none) | Browser origins allowed to call the API (`*` for any); CORS is off when empty |
 | `--watch-heartbeat` | `MONGORPC_WATCH_HEARTBEAT` | `10s` | How often an idle `Watch` stream sends its latest resume token (see [docs/watch.md](docs/watch.md)) |
+| `--watch-pre-images` | `MONGORPC_WATCH_PRE_IMAGES` | `true` | Turn on change stream pre-images for collections watched under read rules, so deletes reach live queries (MongoDB 6.0+; see [docs/watch.md](docs/watch.md#deletes)) |
 | `--mcp` | `MONGORPC_MCP` | `false` | Serve an MCP endpoint for AI agents at `/mcp` (see [docs/mcp.md](docs/mcp.md)) |
 | `--mcp-allow-writes` | `MONGORPC_MCP_ALLOW_WRITES` | `false` | Also expose the MCP insert, update and delete tools |
 | `--mcp-max-results` | `MONGORPC_MCP_MAX_RESULTS` | `100` | Most documents an MCP `find` or `aggregate` returns |

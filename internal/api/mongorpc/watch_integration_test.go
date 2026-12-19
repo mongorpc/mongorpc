@@ -213,3 +213,91 @@ func mustToken(t *testing.T) []byte {
 	}
 	return b
 }
+
+// A live query under an owner rule sees deletes of the caller's documents,
+// including ones that existed before the stream opened, and only those.
+func TestWatch_DeletesUnderOwnerRule_Integration(t *testing.T) {
+	coll := "watch_owner_deletes"
+	srv, aliceID, bobID := ownerServer(t, coll)
+	srv.SetWatchPreImages(true)
+
+	ctx, cancel := context.WithCancel(asUser("alice"))
+	defer cancel()
+	ws, _ := startWatch(t, srv, ctx, &mongorpcv1.WatchRequest{Database: "mongorpc_test", Collection: coll})
+	ws.waitFor(t, "initial token", func(r []*mongorpcv1.WatchResponse) bool { return len(r) > 0 })
+
+	c := testDB.Client().Database("mongorpc_test").Collection(coll)
+	if _, err := c.DeleteOne(context.Background(), bson.M{"_id": bobID}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.DeleteOne(context.Background(), bson.M{"_id": aliceID}); err != nil {
+		t.Fatal(err)
+	}
+
+	got := ws.waitFor(t, "alice's delete", func(r []*mongorpcv1.WatchResponse) bool { return len(events(r)) >= 1 })
+	evs := events(got)
+	if len(evs) != 1 {
+		t.Fatalf("got %d events, want only alice's delete", len(evs))
+	}
+	if evs[0].OperationType != mongorpcv1.ChangeEventType_DELETE || evs[0].GetDocumentKey().GetHex() != aliceID.Hex() {
+		t.Fatalf("got %v %v, want DELETE of %s", evs[0].OperationType, evs[0].GetDocumentKey(), aliceID.Hex())
+	}
+	if evs[0].FullDocumentBeforeChange != nil {
+		t.Fatal("the pre-image went to a client that did not ask for it")
+	}
+}
+
+// Without pre-images, a delete still reaches the caller when the stream sent
+// them a change to that document first.
+func TestWatch_DeleteOfSeenDocumentWithoutPreImages_Integration(t *testing.T) {
+	coll := "watch_owner_deletes_seen"
+	srv, _, _ := ownerServer(t, coll)
+	srv.SetWatchPreImages(false)
+	c := testDB.Client().Database("mongorpc_test").Collection(coll)
+	// ownerServer recreated the collection; make sure it has no pre-images.
+	if err := testDB.Client().Database("mongorpc_test").RunCommand(context.Background(), bson.D{
+		{Key: "collMod", Value: coll},
+		{Key: "changeStreamPreAndPostImages", Value: bson.D{{Key: "enabled", Value: false}}},
+	}).Err(); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(asUser("alice"))
+	defer cancel()
+	ws, _ := startWatch(t, srv, ctx, &mongorpcv1.WatchRequest{Database: "mongorpc_test", Collection: coll})
+	ws.waitFor(t, "initial token", func(r []*mongorpcv1.WatchResponse) bool { return len(r) > 0 })
+
+	id := bson.NewObjectID()
+	insertRaw(t, coll, bson.M{"_id": id, "owner": "alice"})
+	ws.waitFor(t, "alice's insert", func(r []*mongorpcv1.WatchResponse) bool { return len(events(r)) == 1 })
+	if _, err := c.DeleteOne(context.Background(), bson.M{"_id": id}); err != nil {
+		t.Fatal(err)
+	}
+	got := ws.waitFor(t, "alice's delete", func(r []*mongorpcv1.WatchResponse) bool { return len(events(r)) == 2 })
+	if ev := events(got)[1]; ev.OperationType != mongorpcv1.ChangeEventType_DELETE || ev.GetDocumentKey().GetHex() != id.Hex() {
+		t.Fatalf("got %v %v, want DELETE of %s", ev.OperationType, ev.GetDocumentKey(), id.Hex())
+	}
+}
+
+// A client that asks for pre-images gets them on deletes it may read.
+func TestWatch_PreImagesOnRequest_Integration(t *testing.T) {
+	coll := "watch_owner_preimages"
+	srv, aliceID, _ := ownerServer(t, coll)
+	srv.SetWatchPreImages(true)
+
+	ctx, cancel := context.WithCancel(asUser("alice"))
+	defer cancel()
+	ws, _ := startWatch(t, srv, ctx, &mongorpcv1.WatchRequest{
+		Database: "mongorpc_test", Collection: coll,
+		Options: &mongorpcv1.ChangeStreamOptions{FullDocumentBeforeChange: mongorpcv1.FullDocumentBeforeChange_WHEN_AVAILABLE_BEFORE},
+	})
+	ws.waitFor(t, "initial token", func(r []*mongorpcv1.WatchResponse) bool { return len(r) > 0 })
+
+	if _, err := testDB.Client().Database("mongorpc_test").Collection(coll).DeleteOne(context.Background(), bson.M{"_id": aliceID}); err != nil {
+		t.Fatal(err)
+	}
+	got := ws.waitFor(t, "alice's delete", func(r []*mongorpcv1.WatchResponse) bool { return len(events(r)) == 1 })
+	if owner := events(got)[0].GetFullDocumentBeforeChange().GetFields()["owner"].GetStringValue(); owner != "alice" {
+		t.Fatalf("pre-image owner = %q, want alice", owner)
+	}
+}

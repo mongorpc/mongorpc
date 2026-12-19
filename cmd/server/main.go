@@ -161,6 +161,12 @@ func main() {
 				EnvVars: []string{"MONGORPC_WATCH_HEARTBEAT"},
 				Value:   mongorpcapi.DefaultWatchHeartbeat,
 			},
+			&cli.BoolFlag{
+				Name:    "watch-pre-images",
+				Usage:   "Turn on change stream pre-images for collections watched under read rules, so deletes reach live queries (MongoDB 6.0+)",
+				EnvVars: []string{"MONGORPC_WATCH_PRE_IMAGES"},
+				Value:   true,
+			},
 			&cli.DurationFlag{
 				Name:    "idempotency-ttl",
 				Usage:   "How long a write's idempotency_key is remembered",
@@ -384,6 +390,7 @@ func run(c *cli.Context) error {
 	}
 	mongorpcService := mongorpcapi.NewServer(mongoClient, rulesEngine, adminKey, adminSecret)
 	mongorpcService.SetWatchHeartbeat(c.Duration("watch-heartbeat"))
+	mongorpcService.SetWatchPreImages(c.Bool("watch-pre-images"))
 	mongorpcService.SetIdempotencyTTL(c.Duration("idempotency-ttl"))
 	mongorpcv1.RegisterMongoRPCServer(registrar, mongorpcService)
 
