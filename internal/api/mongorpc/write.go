@@ -13,8 +13,8 @@ import (
 	mongorpcv1 "github.com/mongorpc/mongorpc/gen/mongorpc/v1"
 )
 
-// UpdateDocument updates an existing document.
-func (s *Server) UpdateDocument(ctx context.Context, req *mongorpcv1.UpdateDocumentRequest) (*mongorpcv1.UpdateDocumentResponse, error) {
+// updateDocument updates an existing document.
+func (s *Server) updateDocument(ctx context.Context, req *mongorpcv1.UpdateDocumentRequest) (*mongorpcv1.UpdateDocumentResponse, error) {
 	if req.Database == "" || req.Collection == "" {
 		return nil, status.Error(codes.InvalidArgument, "database and collection are required")
 	}
@@ -84,8 +84,8 @@ func (s *Server) UpdateDocument(ctx context.Context, req *mongorpcv1.UpdateDocum
 	return response, nil
 }
 
-// UpdateMany updates multiple documents.
-func (s *Server) UpdateMany(ctx context.Context, req *mongorpcv1.UpdateManyRequest) (*mongorpcv1.UpdateManyResponse, error) {
+// updateMany updates multiple documents.
+func (s *Server) updateMany(ctx context.Context, req *mongorpcv1.UpdateManyRequest) (*mongorpcv1.UpdateManyResponse, error) {
 	if req.Database == "" || req.Collection == "" {
 		return nil, status.Error(codes.InvalidArgument, "database and collection are required")
 	}
@@ -184,8 +184,8 @@ func (s *Server) CountDocuments(ctx context.Context, req *mongorpcv1.CountDocume
 	}, nil
 }
 
-// InsertMany inserts multiple documents.
-func (s *Server) InsertMany(ctx context.Context, req *mongorpcv1.InsertManyRequest) (*mongorpcv1.InsertManyResponse, error) {
+// insertMany inserts multiple documents.
+func (s *Server) insertMany(ctx context.Context, req *mongorpcv1.InsertManyRequest) (*mongorpcv1.InsertManyResponse, error) {
 	if req.Database == "" || req.Collection == "" {
 		return nil, status.Error(codes.InvalidArgument, "database and collection are required")
 	}
@@ -236,8 +236,8 @@ func (s *Server) InsertMany(ctx context.Context, req *mongorpcv1.InsertManyReque
 	}, nil
 }
 
-// DeleteMany deletes multiple documents.
-func (s *Server) DeleteMany(ctx context.Context, req *mongorpcv1.DeleteManyRequest) (*mongorpcv1.DeleteManyResponse, error) {
+// deleteMany deletes multiple documents.
+func (s *Server) deleteMany(ctx context.Context, req *mongorpcv1.DeleteManyRequest) (*mongorpcv1.DeleteManyResponse, error) {
 	if req.Database == "" || req.Collection == "" {
 		return nil, status.Error(codes.InvalidArgument, "database and collection are required")
 	}

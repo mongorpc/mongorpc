@@ -605,8 +605,15 @@ type CreateDocumentRequest struct {
 	Transaction []byte `protobuf:"bytes,4,opt,name=transaction,proto3" json:"transaction,omitempty"`
 	// Bypass document validation.
 	BypassDocumentValidation bool `protobuf:"varint,5,opt,name=bypass_document_validation,json=bypassDocumentValidation,proto3" json:"bypass_document_validation,omitempty"`
-	unknownFields            protoimpl.UnknownFields
-	sizeCache                protoimpl.SizeCache
+	// Optional key that makes this write safe to retry. A repeat of the same
+	// request with the same key by the same caller, within the server's
+	// retention window (24 hours by default), returns the first result
+	// without writing again. Reusing a key for a different request returns
+	// FAILED_PRECONDITION. At most 128 characters; not allowed together with
+	// transaction.
+	IdempotencyKey string `protobuf:"bytes,6,opt,name=idempotency_key,json=idempotencyKey,proto3" json:"idempotency_key,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *CreateDocumentRequest) Reset() {
@@ -672,6 +679,13 @@ func (x *CreateDocumentRequest) GetBypassDocumentValidation() bool {
 		return x.BypassDocumentValidation
 	}
 	return false
+}
+
+func (x *CreateDocumentRequest) GetIdempotencyKey() string {
+	if x != nil {
+		return x.IdempotencyKey
+	}
+	return ""
 }
 
 // Response for CreateDocument.
@@ -750,6 +764,13 @@ type UpdateDocumentRequest struct {
 	ArrayFilters []*MapValue `protobuf:"bytes,8,rep,name=array_filters,json=arrayFilters,proto3" json:"array_filters,omitempty"`
 	// Return the updated document.
 	ReturnDocument bool `protobuf:"varint,9,opt,name=return_document,json=returnDocument,proto3" json:"return_document,omitempty"`
+	// Optional key that makes this write safe to retry. A repeat of the same
+	// request with the same key by the same caller, within the server's
+	// retention window (24 hours by default), returns the first result
+	// without writing again. Reusing a key for a different request returns
+	// FAILED_PRECONDITION. At most 128 characters; not allowed together with
+	// transaction.
+	IdempotencyKey string `protobuf:"bytes,10,opt,name=idempotency_key,json=idempotencyKey,proto3" json:"idempotency_key,omitempty"`
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache
 }
@@ -847,6 +868,13 @@ func (x *UpdateDocumentRequest) GetReturnDocument() bool {
 	return false
 }
 
+func (x *UpdateDocumentRequest) GetIdempotencyKey() string {
+	if x != nil {
+		return x.IdempotencyKey
+	}
+	return ""
+}
+
 // Response for UpdateDocument.
 type UpdateDocumentResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -914,9 +942,16 @@ type DeleteDocumentRequest struct {
 	// Precondition for the delete.
 	Precondition *Precondition `protobuf:"bytes,4,opt,name=precondition,proto3" json:"precondition,omitempty"`
 	// Write within a transaction.
-	Transaction   []byte `protobuf:"bytes,5,opt,name=transaction,proto3" json:"transaction,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Transaction []byte `protobuf:"bytes,5,opt,name=transaction,proto3" json:"transaction,omitempty"`
+	// Optional key that makes this write safe to retry. A repeat of the same
+	// request with the same key by the same caller, within the server's
+	// retention window (24 hours by default), returns the first result
+	// without writing again. Reusing a key for a different request returns
+	// FAILED_PRECONDITION. At most 128 characters; not allowed together with
+	// transaction.
+	IdempotencyKey string `protobuf:"bytes,6,opt,name=idempotency_key,json=idempotencyKey,proto3" json:"idempotency_key,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *DeleteDocumentRequest) Reset() {
@@ -982,6 +1017,13 @@ func (x *DeleteDocumentRequest) GetTransaction() []byte {
 		return x.Transaction
 	}
 	return nil
+}
+
+func (x *DeleteDocumentRequest) GetIdempotencyKey() string {
+	if x != nil {
+		return x.IdempotencyKey
+	}
+	return ""
 }
 
 // Response for DeleteDocument.
@@ -1717,8 +1759,15 @@ type InsertManyRequest struct {
 	Transaction []byte `protobuf:"bytes,5,opt,name=transaction,proto3" json:"transaction,omitempty"`
 	// Bypass document validation.
 	BypassDocumentValidation bool `protobuf:"varint,6,opt,name=bypass_document_validation,json=bypassDocumentValidation,proto3" json:"bypass_document_validation,omitempty"`
-	unknownFields            protoimpl.UnknownFields
-	sizeCache                protoimpl.SizeCache
+	// Optional key that makes this write safe to retry. A repeat of the same
+	// request with the same key by the same caller, within the server's
+	// retention window (24 hours by default), returns the first result
+	// without writing again. Reusing a key for a different request returns
+	// FAILED_PRECONDITION. At most 128 characters; not allowed together with
+	// transaction.
+	IdempotencyKey string `protobuf:"bytes,7,opt,name=idempotency_key,json=idempotencyKey,proto3" json:"idempotency_key,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *InsertManyRequest) Reset() {
@@ -1793,6 +1842,13 @@ func (x *InsertManyRequest) GetBypassDocumentValidation() bool {
 	return false
 }
 
+func (x *InsertManyRequest) GetIdempotencyKey() string {
+	if x != nil {
+		return x.IdempotencyKey
+	}
+	return ""
+}
+
 // Response for InsertMany.
 type InsertManyResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -1864,9 +1920,16 @@ type UpdateManyRequest struct {
 	// Write within a transaction.
 	Transaction []byte `protobuf:"bytes,6,opt,name=transaction,proto3" json:"transaction,omitempty"`
 	// Array filters.
-	ArrayFilters  []*MapValue `protobuf:"bytes,7,rep,name=array_filters,json=arrayFilters,proto3" json:"array_filters,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	ArrayFilters []*MapValue `protobuf:"bytes,7,rep,name=array_filters,json=arrayFilters,proto3" json:"array_filters,omitempty"`
+	// Optional key that makes this write safe to retry. A repeat of the same
+	// request with the same key by the same caller, within the server's
+	// retention window (24 hours by default), returns the first result
+	// without writing again. Reusing a key for a different request returns
+	// FAILED_PRECONDITION. At most 128 characters; not allowed together with
+	// transaction.
+	IdempotencyKey string `protobuf:"bytes,8,opt,name=idempotency_key,json=idempotencyKey,proto3" json:"idempotency_key,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *UpdateManyRequest) Reset() {
@@ -1948,6 +2011,13 @@ func (x *UpdateManyRequest) GetArrayFilters() []*MapValue {
 	return nil
 }
 
+func (x *UpdateManyRequest) GetIdempotencyKey() string {
+	if x != nil {
+		return x.IdempotencyKey
+	}
+	return ""
+}
+
 // Response for UpdateMany.
 type UpdateManyResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -2004,9 +2074,16 @@ type DeleteManyRequest struct {
 	// Filter for documents to delete.
 	Filter *Filter `protobuf:"bytes,3,opt,name=filter,proto3" json:"filter,omitempty"`
 	// Write within a transaction.
-	Transaction   []byte `protobuf:"bytes,4,opt,name=transaction,proto3" json:"transaction,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Transaction []byte `protobuf:"bytes,4,opt,name=transaction,proto3" json:"transaction,omitempty"`
+	// Optional key that makes this write safe to retry. A repeat of the same
+	// request with the same key by the same caller, within the server's
+	// retention window (24 hours by default), returns the first result
+	// without writing again. Reusing a key for a different request returns
+	// FAILED_PRECONDITION. At most 128 characters; not allowed together with
+	// transaction.
+	IdempotencyKey string `protobuf:"bytes,5,opt,name=idempotency_key,json=idempotencyKey,proto3" json:"idempotency_key,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *DeleteManyRequest) Reset() {
@@ -2065,6 +2142,13 @@ func (x *DeleteManyRequest) GetTransaction() []byte {
 		return x.Transaction
 	}
 	return nil
+}
+
+func (x *DeleteManyRequest) GetIdempotencyKey() string {
+	if x != nil {
+		return x.IdempotencyKey
+	}
+	return ""
 }
 
 // Response for DeleteMany.
@@ -5569,7 +5653,7 @@ const file_mongorpc_v1_mongorpc_proto_rawDesc = "" +
 	"\tdocuments\x18\x01 \x03(\v2\x15.mongorpc.v1.DocumentR\tdocuments\x12&\n" +
 	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\x12\x1f\n" +
 	"\vtotal_count\x18\x03 \x01(\x03R\n" +
-	"totalCount\"\xe6\x01\n" +
+	"totalCount\"\x8f\x02\n" +
 	"\x15CreateDocumentRequest\x12\x1a\n" +
 	"\bdatabase\x18\x01 \x01(\tR\bdatabase\x12\x1e\n" +
 	"\n" +
@@ -5577,10 +5661,11 @@ const file_mongorpc_v1_mongorpc_proto_rawDesc = "" +
 	"collection\x121\n" +
 	"\bdocument\x18\x03 \x01(\v2\x15.mongorpc.v1.DocumentR\bdocument\x12 \n" +
 	"\vtransaction\x18\x04 \x01(\fR\vtransaction\x12<\n" +
-	"\x1abypass_document_validation\x18\x05 \x01(\bR\x18bypassDocumentValidation\"\x88\x01\n" +
+	"\x1abypass_document_validation\x18\x05 \x01(\bR\x18bypassDocumentValidation\x12'\n" +
+	"\x0fidempotency_key\x18\x06 \x01(\tR\x0eidempotencyKey\"\x88\x01\n" +
 	"\x16CreateDocumentResponse\x121\n" +
 	"\bdocument\x18\x01 \x01(\v2\x15.mongorpc.v1.DocumentR\bdocument\x12;\n" +
-	"\fwrite_result\x18\x02 \x01(\v2\x18.mongorpc.v1.WriteResultR\vwriteResult\"\x89\x03\n" +
+	"\fwrite_result\x18\x02 \x01(\v2\x18.mongorpc.v1.WriteResultR\vwriteResult\"\xb2\x03\n" +
 	"\x15UpdateDocumentRequest\x12\x1a\n" +
 	"\bdatabase\x18\x01 \x01(\tR\bdatabase\x12\x1e\n" +
 	"\n" +
@@ -5592,10 +5677,12 @@ const file_mongorpc_v1_mongorpc_proto_rawDesc = "" +
 	"\x06upsert\x18\x06 \x01(\bR\x06upsert\x12 \n" +
 	"\vtransaction\x18\a \x01(\fR\vtransaction\x12:\n" +
 	"\rarray_filters\x18\b \x03(\v2\x15.mongorpc.v1.MapValueR\farrayFilters\x12'\n" +
-	"\x0freturn_document\x18\t \x01(\bR\x0ereturnDocument\"\x88\x01\n" +
+	"\x0freturn_document\x18\t \x01(\bR\x0ereturnDocument\x12'\n" +
+	"\x0fidempotency_key\x18\n" +
+	" \x01(\tR\x0eidempotencyKey\"\x88\x01\n" +
 	"\x16UpdateDocumentResponse\x121\n" +
 	"\bdocument\x18\x01 \x01(\v2\x15.mongorpc.v1.DocumentR\bdocument\x12;\n" +
-	"\fwrite_result\x18\x02 \x01(\v2\x18.mongorpc.v1.WriteResultR\vwriteResult\"\xdb\x01\n" +
+	"\fwrite_result\x18\x02 \x01(\v2\x18.mongorpc.v1.WriteResultR\vwriteResult\"\x84\x02\n" +
 	"\x15DeleteDocumentRequest\x12\x1a\n" +
 	"\bdatabase\x18\x01 \x01(\tR\bdatabase\x12\x1e\n" +
 	"\n" +
@@ -5603,7 +5690,8 @@ const file_mongorpc_v1_mongorpc_proto_rawDesc = "" +
 	"collection\x12%\n" +
 	"\x02id\x18\x03 \x01(\v2\x15.mongorpc.v1.ObjectIdR\x02id\x12=\n" +
 	"\fprecondition\x18\x04 \x01(\v2\x19.mongorpc.v1.PreconditionR\fprecondition\x12 \n" +
-	"\vtransaction\x18\x05 \x01(\fR\vtransaction\"U\n" +
+	"\vtransaction\x18\x05 \x01(\fR\vtransaction\x12'\n" +
+	"\x0fidempotency_key\x18\x06 \x01(\tR\x0eidempotencyKey\"U\n" +
 	"\x16DeleteDocumentResponse\x12;\n" +
 	"\fwrite_result\x18\x01 \x01(\v2\x18.mongorpc.v1.WriteResultR\vwriteResult\"\xda\x01\n" +
 	"\x18BatchGetDocumentsRequest\x12\x1a\n" +
@@ -5656,7 +5744,7 @@ const file_mongorpc_v1_mongorpc_proto_rawDesc = "" +
 	"\vtransaction\x18\x05 \x01(\fR\vtransaction\x124\n" +
 	"\tcollation\x18\x06 \x01(\v2\x16.mongorpc.v1.CollationR\tcollation\">\n" +
 	"\x10DistinctResponse\x12*\n" +
-	"\x06values\x18\x01 \x03(\v2\x12.mongorpc.v1.ValueR\x06values\"\xfe\x01\n" +
+	"\x06values\x18\x01 \x03(\v2\x12.mongorpc.v1.ValueR\x06values\"\xa7\x02\n" +
 	"\x11InsertManyRequest\x12\x1a\n" +
 	"\bdatabase\x18\x01 \x01(\tR\bdatabase\x12\x1e\n" +
 	"\n" +
@@ -5665,10 +5753,11 @@ const file_mongorpc_v1_mongorpc_proto_rawDesc = "" +
 	"\tdocuments\x18\x03 \x03(\v2\x15.mongorpc.v1.DocumentR\tdocuments\x12\x18\n" +
 	"\aordered\x18\x04 \x01(\bR\aordered\x12 \n" +
 	"\vtransaction\x18\x05 \x01(\fR\vtransaction\x12<\n" +
-	"\x1abypass_document_validation\x18\x06 \x01(\bR\x18bypassDocumentValidation\"\x8b\x01\n" +
+	"\x1abypass_document_validation\x18\x06 \x01(\bR\x18bypassDocumentValidation\x12'\n" +
+	"\x0fidempotency_key\x18\a \x01(\tR\x0eidempotencyKey\"\x8b\x01\n" +
 	"\x12InsertManyResponse\x128\n" +
 	"\finserted_ids\x18\x01 \x03(\v2\x15.mongorpc.v1.ObjectIdR\vinsertedIds\x12;\n" +
-	"\fwrite_result\x18\x02 \x01(\v2\x18.mongorpc.v1.WriteResultR\vwriteResult\"\xa3\x02\n" +
+	"\fwrite_result\x18\x02 \x01(\v2\x18.mongorpc.v1.WriteResultR\vwriteResult\"\xcc\x02\n" +
 	"\x11UpdateManyRequest\x12\x1a\n" +
 	"\bdatabase\x18\x01 \x01(\tR\bdatabase\x12\x1e\n" +
 	"\n" +
@@ -5678,16 +5767,18 @@ const file_mongorpc_v1_mongorpc_proto_rawDesc = "" +
 	"\x06update\x18\x04 \x01(\v2\x17.mongorpc.v1.UpdateSpecR\x06update\x12\x16\n" +
 	"\x06upsert\x18\x05 \x01(\bR\x06upsert\x12 \n" +
 	"\vtransaction\x18\x06 \x01(\fR\vtransaction\x12:\n" +
-	"\rarray_filters\x18\a \x03(\v2\x15.mongorpc.v1.MapValueR\farrayFilters\"Q\n" +
+	"\rarray_filters\x18\a \x03(\v2\x15.mongorpc.v1.MapValueR\farrayFilters\x12'\n" +
+	"\x0fidempotency_key\x18\b \x01(\tR\x0eidempotencyKey\"Q\n" +
 	"\x12UpdateManyResponse\x12;\n" +
-	"\fwrite_result\x18\x01 \x01(\v2\x18.mongorpc.v1.WriteResultR\vwriteResult\"\x9e\x01\n" +
+	"\fwrite_result\x18\x01 \x01(\v2\x18.mongorpc.v1.WriteResultR\vwriteResult\"\xc7\x01\n" +
 	"\x11DeleteManyRequest\x12\x1a\n" +
 	"\bdatabase\x18\x01 \x01(\tR\bdatabase\x12\x1e\n" +
 	"\n" +
 	"collection\x18\x02 \x01(\tR\n" +
 	"collection\x12+\n" +
 	"\x06filter\x18\x03 \x01(\v2\x13.mongorpc.v1.FilterR\x06filter\x12 \n" +
-	"\vtransaction\x18\x04 \x01(\fR\vtransaction\"Q\n" +
+	"\vtransaction\x18\x04 \x01(\fR\vtransaction\x12'\n" +
+	"\x0fidempotency_key\x18\x05 \x01(\tR\x0eidempotencyKey\"Q\n" +
 	"\x12DeleteManyResponse\x12;\n" +
 	"\fwrite_result\x18\x01 \x01(\v2\x18.mongorpc.v1.WriteResultR\vwriteResult\"k\n" +
 	"\x10BulkWriteRequest\x125\n" +
