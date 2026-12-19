@@ -311,6 +311,17 @@ func (s *Server) ListDocuments(ctx context.Context, req *mongorpcv1.ListDocument
 	if req.PageSize > 0 {
 		findOpts.SetLimit(int64(req.PageSize))
 	}
+	if len(req.Sort) > 0 {
+		sortDoc := bson.D{}
+		for _, order := range req.Sort {
+			direction := 1
+			if order.Direction == mongorpcv1.SortDirection_DESCENDING {
+				direction = -1
+			}
+			sortDoc = append(sortDoc, bson.E{Key: order.Field, Value: direction})
+		}
+		findOpts.SetSort(sortDoc)
+	}
 
 	// Execute query
 	cursor, err := coll.Find(ctx, filter, findOpts)
