@@ -16,6 +16,7 @@ A high-performance gRPC proxy for MongoDB, enabling seamless database access fro
 - ✅ **Change Streams** - Real-time data change notifications
 - ✅ **API-Key Authentication** - Enabled with `--api-keys`
 - 🚧 **Security Rules (preview)** - Per-collection access rules written in CEL. Not yet enforced on streaming RPCs or every write RPC, so do not rely on them alone to protect data
+- ✅ **MCP server for AI agents** - Built-in, stateless [Model Context Protocol](docs/mcp.md) endpoint (`--mcp`), gated by the same auth and rules
 - ✅ **Observability** - OpenTelemetry tracing, Prometheus metrics, health checks and rate limiting
 - ✅ **Modern Go** - Built with Go 1.24+, mongo-driver v2, and structured logging
 
@@ -72,6 +73,8 @@ Or build locally with `docker build -t mongorpc .`.
 | `--database` | `MONGODB_DATABASE` | `mongorpc` | Default database |
 | `--debug` | `DEBUG` | `false` | Enable debug logging |
 | `--cors-origins` | `CORS_ORIGINS` | (none) | Browser origins allowed to call the API (`*` for any); CORS is off when empty |
+| `--mcp` | `MONGORPC_MCP` | `false` | Serve an MCP endpoint for AI agents at `/mcp` (see [docs/mcp.md](docs/mcp.md)) |
+| `--mcp-allow-writes` | `MONGORPC_MCP_ALLOW_WRITES` | `false` | Also expose the MCP insert, update and delete tools |
 
 ### Protocols
 
@@ -87,6 +90,12 @@ Because Connect accepts plain JSON, any HTTP client can call the API:
 curl -H 'Content-Type: application/json' \
   -d '{"database": "test"}' \
   http://localhost:50051/mongorpc.v1.MongoRPC/ListCollections
+```
+
+With `--mcp`, the same port also serves a [Model Context Protocol](docs/mcp.md) endpoint at `/mcp` so AI agents can query the database through the same authentication and security rules:
+
+```bash
+claude mcp add --transport http mongorpc http://localhost:50051/mcp --header "Authorization: Bearer $TOKEN"
 ```
 
 The standard `grpc.health.v1.Health` service is served without authentication for load balancer and Kubernetes probes.
@@ -133,6 +142,7 @@ mongorpc/
 ├── internal/
 │   ├── api/mongorpc/    # gRPC service implementations
 │   ├── config/          # Configuration management
+│   ├── mcpserver/       # MCP endpoint for AI agents
 │   └── repository/      # Data access layer
 │       └── mongodb/     # MongoDB client
 ├── proto/               # Protocol buffer definitions

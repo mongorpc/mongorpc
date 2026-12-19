@@ -5,6 +5,7 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
 ### Added
+- **MCP server for AI agents** (`--mcp`): a stateless Streamable HTTP [Model Context Protocol](docs/mcp.md) endpoint at `/mcp` with `find`, `count`, `aggregate` and `list_collections` tools, plus `insert_documents`, `update_documents` and `delete_documents` with `--mcp-allow-writes`. Tool calls run through the full interceptor chain, so JWT/API-key auth, security rules, rate limiting and the circuit breaker apply to agents exactly as to SDK clients. `$where`, `$function` and `$accumulator` are always refused. `--mcp-max-results` caps results (default 100).
 - **Browser and edge support**: the server now speaks gRPC, gRPC-Web and the Connect protocol (protobuf or JSON) on one port, using connect-go with vanguardgrpc. Existing gRPC clients keep working unchanged.
 - `--cors-origins` / `CORS_ORIGINS` to allow browser calls from other origins.
 - Standard `grpc.health.v1.Health` service and gRPC reflection v1 (v1alpha kept).
