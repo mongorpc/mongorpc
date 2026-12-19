@@ -2,12 +2,15 @@ package mongorpc
 
 import (
 	"errors"
+	"math"
 	"testing"
+	"time"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	mongorpcv1 "github.com/mongorpc/mongorpc/gen/mongorpc/v1"
 )
@@ -91,5 +94,36 @@ func TestDecodeChangeNestedDocsAreMaps(t *testing.T) {
 	ev := changeToEvent("db", "c", change)
 	if ev.FullDocument == nil || ev.DocumentKey == nil {
 		t.Fatalf("event missing fullDocument or documentKey: %+v", ev)
+	}
+}
+
+func TestChangeStreamOptionsOperationTimeRange(t *testing.T) {
+	for _, ts := range []*timestamppb.Timestamp{
+		{Seconds: -1},
+		{Seconds: 1 << 32},
+		{Seconds: 1, Nanos: -1},
+	} {
+		if _, err := changeStreamOptions(&mongorpcv1.ChangeStreamOptions{StartAtOperationTime: ts}); status.Code(err) != codes.InvalidArgument {
+			t.Fatalf("%v: got %v, want InvalidArgument", ts, err)
+		}
+	}
+	if _, err := changeStreamOptions(&mongorpcv1.ChangeStreamOptions{StartAtOperationTime: &timestamppb.Timestamp{Seconds: 1700000000, Nanos: 3}}); err != nil {
+		t.Fatalf("valid time rejected: %v", err)
+	}
+}
+
+func TestTTLSeconds(t *testing.T) {
+	for _, c := range []struct {
+		in   time.Duration
+		want int32
+	}{
+		{0, 1},
+		{500 * time.Millisecond, 1},
+		{24 * time.Hour, 86400},
+		{time.Duration(math.MaxInt64), math.MaxInt32},
+	} {
+		if got := ttlSeconds(c.in); got != c.want {
+			t.Errorf("ttlSeconds(%v) = %d, want %d", c.in, got, c.want)
+		}
 	}
 }

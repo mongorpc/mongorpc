@@ -33,7 +33,7 @@ func (s *Server) CreateDocument(ctx context.Context, req *mongorpcv1.CreateDocum
 	if err != nil || !replayed {
 		return resp, err
 	}
-	doc := proto.Clone(req.GetDocument()).(*mongorpcv1.Document)
+	doc, _ := proto.Clone(req.GetDocument()).(*mongorpcv1.Document)
 	if doc == nil {
 		doc = &mongorpcv1.Document{}
 	}
