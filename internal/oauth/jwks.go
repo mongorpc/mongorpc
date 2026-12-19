@@ -176,7 +176,7 @@ func (k jwk) publicKey() (crypto.PublicKey, error) {
 		if n.BitLen() < 2048 {
 			return nil, errors.New("RSA key shorter than 2048 bits")
 		}
-		if !e.IsInt64() || e.Int64() < 3 || e.Int64() > 1<<31-1 {
+		if !e.IsInt64() || e.Int64() < 3 || e.Int64() >= 1<<31 {
 			return nil, errors.New("bad RSA exponent")
 		}
 		return &rsa.PublicKey{N: n, E: int(e.Int64())}, nil
