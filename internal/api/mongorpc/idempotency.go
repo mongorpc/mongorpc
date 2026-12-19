@@ -105,7 +105,7 @@ func (s *Server) ensureIdempotencyIndex(ctx context.Context) {
 		// An index with another TTL already exists; change it in place.
 		cmd := bson.D{
 			{Key: "collMod", Value: idempotencyCollection},
-			{Key: "index", Value: bson.D{{Key: "name", Value: "created_at_ttl"}, {Key: "expireAfterSeconds", Value: int64(ttl / time.Second)}}},
+			{Key: "index", Value: bson.D{{Key: "name", Value: "created_at_ttl"}, {Key: "expireAfterSeconds", Value: ttlSeconds(ttl)}}},
 		}
 		if modErr := s.db.Client().Database(idempotencyDatabase).RunCommand(ctx, cmd).Err(); modErr != nil {
 			slog.Warn("Could not create the idempotency key TTL index", "error", err, "collMod", modErr)
