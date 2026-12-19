@@ -28,6 +28,7 @@ import (
 	mongorpcv1 "github.com/mongorpc/mongorpc/gen/mongorpc/v1"
 	mongorpcapi "github.com/mongorpc/mongorpc/internal/api/mongorpc"
 	"github.com/mongorpc/mongorpc/internal/config"
+	"github.com/mongorpc/mongorpc/internal/mcpserver"
 	"github.com/mongorpc/mongorpc/internal/middleware"
 	"github.com/mongorpc/mongorpc/internal/observability"
 	"github.com/mongorpc/mongorpc/internal/repository/mongodb"
@@ -136,6 +137,22 @@ func main() {
 				Name:    "cors-origins",
 				Usage:   "Origins allowed to call the API from a browser (\"*\" for any); CORS is off when empty",
 				EnvVars: []string{"CORS_ORIGINS"},
+			},
+			&cli.BoolFlag{
+				Name:    "mcp",
+				Usage:   "Serve a Model Context Protocol endpoint for AI agents at /mcp (stateless Streamable HTTP)",
+				EnvVars: []string{"MONGORPC_MCP"},
+			},
+			&cli.BoolFlag{
+				Name:    "mcp-allow-writes",
+				Usage:   "Expose the MCP insert, update and delete tools (rules still apply)",
+				EnvVars: []string{"MONGORPC_MCP_ALLOW_WRITES"},
+			},
+			&cli.IntFlag{
+				Name:    "mcp-max-results",
+				Usage:   "Most documents an MCP find or aggregate call returns (max 1000)",
+				EnvVars: []string{"MONGORPC_MCP_MAX_RESULTS"},
+				Value:   100,
 			},
 			&cli.StringFlag{
 				Name:    "rules",
@@ -282,7 +299,10 @@ func run(c *cli.Context) error {
 	// runs whichever protocol the client speaks.
 	connectServer := connect.NewServer()
 	baseRegistrar := vanguardgrpc.NewServiceRegistrar(connectServer)
-	registrar := transport.NewRegistrar(baseRegistrar, unaryChain, streamChain)
+	// The local channel receives the same interceptor-wrapped services so
+	// in-process callers (the MCP endpoint) go through the full chain.
+	localChannel := transport.NewLocalChannel()
+	registrar := transport.NewRegistrar(transport.Tee(baseRegistrar, localChannel), unaryChain, streamChain)
 
 	// Register MongoRPC service
 	adminKey := c.String("admin-key")
@@ -304,9 +324,23 @@ func run(c *cli.Context) error {
 	reflectionv1.RegisterServerReflectionServer(registrar, reflection.NewServerV1(reflectionOpts))
 	reflectionv1alpha.RegisterServerReflectionServer(registrar, reflection.NewServer(reflectionOpts))
 
+	var routes []transport.Route
+	if c.Bool("mcp") {
+		mcpServer := mcpserver.New(mcpserver.Config{
+			Conn:            localChannel,
+			Auth:            middleware.NewAuthenticator(authConfig),
+			DefaultDatabase: cfg.MongoDBDatabase,
+			AllowWrites:     c.Bool("mcp-allow-writes"),
+			MaxResults:      c.Int("mcp-max-results"),
+			Version:         c.App.Version,
+		})
+		routes = append(routes, transport.Route{Pattern: mcpserver.Path, Handler: mcpServer.Handler()})
+		slog.Info("MCP endpoint enabled", "path", mcpserver.Path, "writes", c.Bool("mcp-allow-writes"))
+	}
+
 	httpServer := transport.NewHTTPServer(
 		cfg.ServerAddress,
-		transport.NewHandler(connectServer, c.StringSlice("cors-origins")),
+		transport.NewHandler(connectServer, c.StringSlice("cors-origins"), routes...),
 	)
 
 	// Start metrics server

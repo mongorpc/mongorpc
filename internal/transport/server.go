@@ -10,13 +10,23 @@ import (
 	"github.com/rs/cors"
 )
 
+// Route is an extra HTTP handler served alongside the RPC procedures.
+type Route struct {
+	// Pattern is an http.ServeMux pattern, such as "/mcp".
+	Pattern string
+	Handler http.Handler
+}
+
 // NewHandler returns an http.Handler that serves every procedure registered
-// on server over gRPC, gRPC-Web and Connect (protobuf or JSON). When
-// corsOrigins is non-empty, browser cross-origin requests from those origins
-// are allowed ("*" allows any origin).
-func NewHandler(server *connect.Server, corsOrigins []string) http.Handler {
+// on server over gRPC, gRPC-Web and Connect (protobuf or JSON), plus any
+// extra routes. When corsOrigins is non-empty, browser cross-origin requests
+// from those origins are allowed ("*" allows any origin).
+func NewHandler(server *connect.Server, corsOrigins []string, routes ...Route) http.Handler {
 	mux := http.NewServeMux()
 	connecthttp.Mount(mux, server)
+	for _, r := range routes {
+		mux.Handle(r.Pattern, r.Handler)
+	}
 	if len(corsOrigins) == 0 {
 		return mux
 	}
@@ -25,8 +35,9 @@ func NewHandler(server *connect.Server, corsOrigins []string) http.Handler {
 		AllowedMethods: connectcors.AllowedMethods(),
 		// Only headers browser clients legitimately send. Admin and identity
 		// headers (x-admin-*, x-user-*, x-is-admin) are deliberately left out.
-		AllowedHeaders: append(connectcors.AllowedHeaders(), "Authorization", "X-Api-Key", "X-Client-Id", "X-Request-Id"),
-		ExposedHeaders: connectcors.ExposedHeaders(),
+		// Mcp-Protocol-Version is sent by browser-based MCP clients.
+		AllowedHeaders: append(connectcors.AllowedHeaders(), "Authorization", "X-Api-Key", "X-Client-Id", "X-Request-Id", "Mcp-Protocol-Version"),
+		ExposedHeaders: append(connectcors.ExposedHeaders(), "WWW-Authenticate"),
 		MaxAge:         int((2 * time.Hour).Seconds()),
 	}).Handler(mux)
 }
