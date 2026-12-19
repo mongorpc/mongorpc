@@ -31,6 +31,7 @@ type Server struct {
 	adminSecret string
 
 	watchHeartbeat time.Duration
+	idem           idempotencyState
 }
 
 // DefaultWatchHeartbeat is how often an idle Watch stream sends its latest
@@ -192,8 +193,8 @@ func (s *Server) GetDocument(ctx context.Context, req *mongorpcv1.GetDocumentReq
 	}, nil
 }
 
-// CreateDocument creates a new document.
-func (s *Server) CreateDocument(ctx context.Context, req *mongorpcv1.CreateDocumentRequest) (*mongorpcv1.CreateDocumentResponse, error) {
+// createDocument creates a new document.
+func (s *Server) createDocument(ctx context.Context, req *mongorpcv1.CreateDocumentRequest) (*mongorpcv1.CreateDocumentResponse, error) {
 	if req.Database == "" || req.Collection == "" {
 		return nil, status.Error(codes.InvalidArgument, "database and collection are required")
 	}
@@ -246,8 +247,8 @@ func (s *Server) CreateDocument(ctx context.Context, req *mongorpcv1.CreateDocum
 	}, nil
 }
 
-// DeleteDocument deletes a document by ID.
-func (s *Server) DeleteDocument(ctx context.Context, req *mongorpcv1.DeleteDocumentRequest) (*mongorpcv1.DeleteDocumentResponse, error) {
+// deleteDocument deletes a document by ID.
+func (s *Server) deleteDocument(ctx context.Context, req *mongorpcv1.DeleteDocumentRequest) (*mongorpcv1.DeleteDocumentResponse, error) {
 	if req.Database == "" || req.Collection == "" {
 		return nil, status.Error(codes.InvalidArgument, "database and collection are required")
 	}

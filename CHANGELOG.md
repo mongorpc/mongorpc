@@ -8,6 +8,7 @@ All notable changes to this project will be documented in this file.
 - **Resumable subscriptions.** `Watch` sends an event-less response with its starting resume token as soon as it opens, and a heartbeat with the latest post-batch token whenever it has sent nothing for `--watch-heartbeat` (default 10s), including while rules are dropping events. Reconnecting with `resume_after` set to the last token delivers every missed change. `start_after` and `start_at_operation_time` are now honoured, and events carry `cluster_time` (oplog seconds, increment in `nanos`).
 - `OutOfRange` from `Watch` means the resume point has left the oplog (`ChangeStreamHistoryLost`, `ChangeStreamFatalError`, `InvalidResumeToken`): the client drops its token, watches again without a start point, and re-reads its data once the new stream sends its first response.
 - Integration tests against a MongoDB replica set run in CI.
+- **Idempotent writes.** `CreateDocument`, `UpdateDocument`, `DeleteDocument`, `InsertMany`, `UpdateMany` and `DeleteMany` accept an optional `idempotency_key`. A retry with the same key from the same caller returns the first result without writing again, so `$inc` and `$push` are safe to retry. The write and the key commit in one transaction (needs a replica set). Keys are kept for `--idempotency-ttl` (default 24h) in `mongorpc_internal.idempotency_keys`, which stores only ids, counts and hashes. See [docs/idempotency.md](docs/idempotency.md).
 
 - `docs/rules.md` documents the rules variables and how reads are checked.
 

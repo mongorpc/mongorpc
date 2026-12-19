@@ -135,6 +135,12 @@ func main() {
 				EnvVars: []string{"MONGORPC_WATCH_HEARTBEAT"},
 				Value:   mongorpcapi.DefaultWatchHeartbeat,
 			},
+			&cli.DurationFlag{
+				Name:    "idempotency-ttl",
+				Usage:   "How long a write's idempotency_key is remembered",
+				EnvVars: []string{"MONGORPC_IDEMPOTENCY_TTL"},
+				Value:   mongorpcapi.DefaultIdempotencyTTL,
+			},
 			&cli.BoolFlag{
 				Name:    "debug",
 				Usage:   "Enable debug logging",
@@ -334,6 +340,7 @@ func run(c *cli.Context) error {
 	}
 	mongorpcService := mongorpcapi.NewServer(mongoClient, rulesEngine, adminKey, adminSecret)
 	mongorpcService.SetWatchHeartbeat(c.Duration("watch-heartbeat"))
+	mongorpcService.SetIdempotencyTTL(c.Duration("idempotency-ttl"))
 	mongorpcv1.RegisterMongoRPCServer(registrar, mongorpcService)
 
 	// Standard gRPC health checks, without auth so load balancers and
