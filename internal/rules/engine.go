@@ -60,6 +60,9 @@ type Engine struct {
 
 type compiledRule struct {
 	program cel.Program
+	// usesExisting is true when the expression reads `existing`, so it can
+	// only be decided against a specific document.
+	usesExisting bool
 }
 
 // NewEngine creates a new rules engine.
@@ -106,10 +109,44 @@ func (e *Engine) AddRule(path, operation, expression string) error {
 	}
 
 	key := fmt.Sprintf("%s:%s", path, operation)
-	e.rules[key] = &compiledRule{program: program}
+	e.rules[key] = &compiledRule{program: program, usesExisting: referencesVar(ast, "existing")}
 
 	slog.Debug("Added rule", "path", path, "operation", operation)
 	return nil
+}
+
+// referencesVar reports whether a checked expression reads the named variable.
+// When the reference map is unavailable it answers true, the safe choice.
+func referencesVar(ast *cel.Ast, name string) bool {
+	checked, err := cel.AstToCheckedExpr(ast)
+	if err != nil {
+		return true
+	}
+	for _, ref := range checked.GetReferenceMap() {
+		if ref.GetName() == name {
+			return true
+		}
+	}
+	return false
+}
+
+// lookup finds the rule for a request: the collection's own, else the
+// wildcard rule for the operation.
+func (e *Engine) lookup(req *Request) (*compiledRule, string, bool) {
+	key := fmt.Sprintf("%s/%s:%s", req.Database, req.Collection, string(req.Operation))
+	if rule, ok := e.rules[key]; ok {
+		return rule, key, true
+	}
+	key = fmt.Sprintf("*/*:%s", string(req.Operation))
+	rule, ok := e.rules[key]
+	return rule, key, ok
+}
+
+// NeedsDocument reports whether the rule for a request reads `existing`, and
+// so can only be evaluated against each document.
+func (e *Engine) NeedsDocument(req *Request) bool {
+	rule, _, ok := e.lookup(req)
+	return ok && rule.usesExisting
 }
 
 // SetDefaultAllow sets the default allow/deny for an operation.
@@ -119,16 +156,7 @@ func (e *Engine) SetDefaultAllow(op Operation, allow bool) {
 
 // Evaluate evaluates rules for a request.
 func (e *Engine) Evaluate(ctx context.Context, req *Request) (bool, error) {
-	// Build the key for rule lookup
-	key := fmt.Sprintf("%s/%s:%s", req.Database, req.Collection, string(req.Operation))
-
-	// Check for specific rule
-	rule, exists := e.rules[key]
-	if !exists {
-		// Try wildcard rules
-		key = fmt.Sprintf("*/*:%s", string(req.Operation))
-		rule, exists = e.rules[key]
-	}
+	rule, key, exists := e.lookup(req)
 
 	if !exists {
 		// Use default

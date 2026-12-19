@@ -4,6 +4,7 @@ package mongorpc
 import (
 	"context"
 	"crypto/subtle"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -41,6 +42,57 @@ const DefaultWatchHeartbeat = 10 * time.Second
 // token. Zero or less restores the default.
 func (s *Server) SetWatchHeartbeat(d time.Duration) {
 	s.watchHeartbeat = d
+}
+
+// errNotReadable marks a document the caller's read rule denies.
+var errNotReadable = errors.New("not readable")
+
+// docReadCheck returns a function that reports whether the caller may read a
+// document of the collection. Read rules are evaluated per document, with
+// `existing` set to the document, for every RPC that returns documents
+// (GetDocument, ListDocuments, RunQuery, BatchGetDocuments and Watch); the
+// request-level check skips them, so these handlers must call this.
+func (s *Server) docReadCheck(ctx context.Context, database, collection string) func(bson.M) bool {
+	if s.rules == nil || s.isAdmin(ctx) {
+		return func(bson.M) bool { return true }
+	}
+	principal := auth.FromContext(ctx)
+	return func(doc bson.M) bool {
+		return s.ruleAllowsRead(ctx, database, collection, principal, doc)
+	}
+}
+
+// ruleAllowsRead evaluates the read rule against one document. Evaluation
+// errors deny.
+func (s *Server) ruleAllowsRead(ctx context.Context, database, collection string, principal *auth.Principal, doc map[string]interface{}) bool {
+	if doc != nil {
+		if id, ok := doc["_id"].(bson.ObjectID); ok {
+			// Rules compare ids as hex strings.
+			copied := make(map[string]interface{}, len(doc))
+			for k, v := range doc {
+				copied[k] = v
+			}
+			copied["_id"] = id.Hex()
+			doc = copied
+		}
+	}
+	ruleReq := &rules.Request{
+		Operation:    rules.OpRead,
+		Database:     database,
+		Collection:   collection,
+		ExistingData: doc,
+	}
+	if id, ok := doc["_id"].(string); ok {
+		ruleReq.DocumentID = id
+	}
+	rules.ApplyPrincipal(ruleReq, principal)
+
+	allowed, err := s.rules.Evaluate(ctx, ruleReq)
+	if err != nil {
+		slog.Debug("Read rule denied a document", "database", database, "collection", collection, "error", err)
+		return false
+	}
+	return allowed
 }
 
 func (s *Server) watchHeartbeatInterval() time.Duration {
@@ -113,13 +165,19 @@ func (s *Server) GetDocument(ctx context.Context, req *mongorpcv1.GetDocumentReq
 	coll := s.db.Client().Database(req.Database).Collection(req.Collection)
 
 	// Find document
-	var result bson.M
-	err = coll.FindOne(ctx, filter).Decode(&result)
+	raw, err := coll.FindOne(ctx, filter).Raw()
 	if err != nil {
 		if err == mongo.ErrNoDocuments {
 			return &mongorpcv1.GetDocumentResponse{Found: false}, nil
 		}
 		return nil, status.Errorf(codes.Internal, "failed to get document: %v", err)
+	}
+	result, err := decodeDoc(raw)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "failed to decode document: %v", err)
+	}
+	if !s.docReadCheck(ctx, req.Database, req.Collection)(result) {
+		return nil, status.Error(codes.PermissionDenied, "access denied")
 	}
 
 	// Convert to proto Document
@@ -157,6 +215,9 @@ func (s *Server) CreateDocument(ctx context.Context, req *mongorpcv1.CreateDocum
 	// Insert document
 	result, err := coll.InsertOne(ctx, doc)
 	if err != nil {
+		if mongo.IsDuplicateKeyError(err) {
+			return nil, status.Errorf(codes.AlreadyExists, "document already exists: %v", err)
+		}
 		return nil, status.Errorf(codes.Internal, "failed to insert document: %v", err)
 	}
 
@@ -255,12 +316,17 @@ func (s *Server) ListDocuments(ctx context.Context, req *mongorpcv1.ListDocument
 	}
 	defer cursor.Close(ctx)
 
+	canRead := s.docReadCheck(ctx, req.Database, req.Collection)
+
 	// Collect results
 	var documents []*mongorpcv1.Document
 	for cursor.Next(ctx) {
-		var result bson.M
-		if err := cursor.Decode(&result); err != nil {
+		result, err := decodeDoc(cursor.Current)
+		if err != nil {
 			return nil, status.Errorf(codes.Internal, "failed to decode document: %v", err)
+		}
+		if !canRead(result) {
+			continue
 		}
 
 		doc, err := bsonToDocument(result)

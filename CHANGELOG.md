@@ -9,7 +9,15 @@ All notable changes to this project will be documented in this file.
 - `OutOfRange` from `Watch` means the resume point has left the oplog (`ChangeStreamHistoryLost`, `ChangeStreamFatalError`, `InvalidResumeToken`): the client must re-read its data, then watch again.
 - Integration tests against a MongoDB replica set run in CI.
 
+- `docs/rules.md` documents the rules variables and how reads are checked.
+
+### Changed
+- **Read rules are checked per document.** For `GetDocument`, `ListDocuments`, `RunQuery`, `BatchGetDocuments` and `Watch`, a `read` rule that uses `existing` is evaluated against each returned document: lists and queries drop documents the caller may not read, batch gets report them as missing, and `GetDocument` returns `PermissionDenied`. Previously the rule was evaluated once with no document, so `existing.owner == auth.userId` failed every read with an internal error, and a guarded rule such as `!has(existing.owner) || ...` let every document through. Rules that do not use `existing` are still checked once per request.
+- `CountDocuments`, `Distinct`, `Aggregate` and `FindOneAnd*` against a read rule that uses `existing` now return `PermissionDenied` instead of `Internal`.
+- Inserting a document whose `_id` already exists returns `AlreadyExists` instead of `Internal`, so clients can tell a replayed insert from a failure.
+
 ### Fixed
+- Nested documents in `GetDocument`, `ListDocuments`, `RunQuery` and `BatchGetDocuments` results were returned as strings such as `[{tag a}]`; they are now maps.
 - `Watch` events had no `fullDocument` or `documentKey`, and read rules that use `existing` denied every event, because nested documents were decoded as `bson.D`.
 
 ### Security

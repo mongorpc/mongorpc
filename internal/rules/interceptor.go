@@ -83,8 +83,20 @@ func authorize(ctx context.Context, engine *Engine, fullMethod string, req inter
 		}
 		ApplyPrincipal(rulesReq, principal)
 
+		if c.PerDocument && engine.NeedsDocument(rulesReq) {
+			// The rule reads `existing`: the handler evaluates it against
+			// each document it returns.
+			continue
+		}
+
 		allowed, err := engine.Evaluate(ctx, rulesReq)
 		if err != nil {
+			if engine.NeedsDocument(rulesReq) {
+				// For example CountDocuments or Aggregate against a rule on
+				// `existing`: there is no single document to decide it on.
+				slog.Warn("Access denied: rule needs a document", "method", fullMethod, "operation", c.Operation, "collection", c.Collection, "error", err)
+				return status.Error(codes.PermissionDenied, "access denied: this collection's rule reads `existing`, so only document reads (get, list, query, watch) are allowed")
+			}
 			slog.Error("Rules evaluation error", "method", fullMethod, "error", err)
 			return status.Error(codes.Internal, "rules evaluation failed")
 		}
