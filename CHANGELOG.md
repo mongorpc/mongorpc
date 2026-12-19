@@ -4,6 +4,11 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Security
+- **Update and delete rules can check the stored document.** An `update` or `delete` rule that uses `existing` is now evaluated against every document `UpdateDocument`, `DeleteDocument`, `UpdateMany` and `DeleteMany` (and the MCP write tools) would change, so `existing.owner == auth.userId` makes writes owner-only. Previously these rules never saw the stored document: a rule that read `existing` failed every write with `Internal`, so owner-only writes could not be expressed, and the usual fallback `auth.userId != ''` let any signed-in user change or delete anyone's documents. Each document is written only while it is unchanged since its check, so a concurrent change cannot slip between check and write. See [docs/rules.md](docs/rules.md#update-and-delete-rules-are-checked-per-document).
+- Field and composite filters were ignored and matched every document, so `UpdateMany` or `DeleteMany` with one changed the whole collection. They now return `InvalidArgument` until they are supported; the SDKs send raw filters and are not affected.
+- `UpdateDocument` with `return_document` no longer returns a document the caller's read rule denies.
+
 ### Fixed
 - `Watch` rejects a `start_at_operation_time` with negative or too-large seconds or a negative increment with `InvalidArgument`, instead of wrapping it into a different oplog time. `cluster_time` is left off an event whose increment is outside the protobuf `nanos` range (over 999,999,999), so JSON encoding cannot fail on it.
 - `--idempotency-ttl` is clamped to between 1 second and about 68 years when creating or updating (collMod) the TTL index, so a sub-second or huge value no longer expires keys immediately or overflows.
