@@ -11,6 +11,8 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"runtime/debug"
+	"strings"
 	"syscall"
 	"time"
 
@@ -36,10 +38,24 @@ import (
 	"github.com/mongorpc/mongorpc/internal/transport"
 )
 
+// version is set at build time with -ldflags "-X main.version=v1.2.3".
+// Builds without it fall back to the module version from go install, or "dev".
+var version = ""
+
+func buildVersion() string {
+	if version != "" {
+		return strings.TrimPrefix(version, "v")
+	}
+	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" && info.Main.Version != "(devel)" {
+		return strings.TrimPrefix(info.Main.Version, "v")
+	}
+	return "dev"
+}
+
 func main() {
 	app := &cli.App{
 		Name:    "mongorpc",
-		Version: "1.0.1",
+		Version: buildVersion(),
 		Usage:   "An RPC API for MongoDB over gRPC, gRPC-Web and Connect",
 		Flags: []cli.Flag{
 			&cli.StringFlag{
