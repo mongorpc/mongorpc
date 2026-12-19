@@ -2,6 +2,15 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.0.1] - 2026-12-19
+
+### Security
+- Updated Go dependencies (grpc, otel, mongo-driver, x/net, x/crypto and others) to clear Dependabot alerts; Go 1.26 is now required.
+
+### Added
+- Official container image `ghcr.io/mongorpc/mongorpc` for linux/amd64 and linux/arm64, with SBOM and build provenance.
+- CI for tests, vet and Docker build on every pull request.
+
 ## [1.0.0] - 2026-01-05
 
 ### Added
