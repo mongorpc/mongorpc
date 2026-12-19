@@ -14,8 +14,9 @@ A high-performance gRPC proxy for MongoDB, enabling seamless database access fro
 - ✅ **Aggregation Pipelines** - Full MongoDB aggregation framework support
 - ✅ **Transactions** - ACID transaction support
 - ✅ **Change Streams** - Real-time data change notifications
-- ✅ **Security Rules** - Per-collection access rules written in CEL, with JWT and API-key auth
-- ✅ **Observability** - OpenTelemetry tracing, Prometheus metrics, health checks, rate limiting and circuit breaking
+- ✅ **API-Key Authentication** - Enabled with `--api-keys`
+- 🚧 **Security Rules (preview)** - Per-collection access rules written in CEL. Not yet enforced on streaming RPCs or every write RPC, so do not rely on them alone to protect data
+- ✅ **Observability** - OpenTelemetry tracing, Prometheus metrics, health checks and rate limiting
 - ✅ **Modern Go** - Built with Go 1.24+, mongo-driver v2, and structured logging
 
 ## Quick Start
@@ -86,7 +87,7 @@ const movie = await movies.findById('573a13b0f29313caabd35231');
 ```dart
 import 'package:mongorpc_dart/mongorpc_dart.dart';
 
-final client = MongoRPC('localhost', 50051);
+final client = MongoRPC('localhost:50051');
 final movies = client.database('sample_mflix').collection('movies');
 
 final results = await movies.find({'year': {'\$gte': 2000}});
