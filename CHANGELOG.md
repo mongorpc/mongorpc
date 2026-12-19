@@ -5,7 +5,25 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
 ### Added
+- **Resumable subscriptions.** `Watch` sends an event-less response with its starting resume token as soon as it opens, and a heartbeat with the latest post-batch token whenever it has sent nothing for `--watch-heartbeat` (default 10s), including while rules are dropping events. Reconnecting with `resume_after` set to the last token delivers every missed change. `start_after` and `start_at_operation_time` are now honoured, and events carry `cluster_time` (oplog seconds, increment in `nanos`).
+- `OutOfRange` from `Watch` means the resume point has left the oplog (`ChangeStreamHistoryLost`, `ChangeStreamFatalError`, `InvalidResumeToken`): the client must re-read its data, then watch again.
+- Integration tests against a MongoDB replica set run in CI.
+
+### Fixed
+- `Watch` events had no `fullDocument` or `documentKey`, and read rules that use `existing` denied every event, because nested documents were decoded as `bson.D`.
+
+### Security
+- `Watch` pipelines from callers subject to rules may contain only `$match` stages; other stages could rewrite `fullDocument` before rules were checked.
+- A malformed resume token, or more than one start point, is rejected with `InvalidArgument` instead of silently watching from now.
+
+## [1.2.0] - 2026-12-19
+
+### Added
 - **MCP server for AI agents** (`--mcp`): a stateless Streamable HTTP [Model Context Protocol](docs/mcp.md) endpoint at `/mcp` with `find`, `count`, `aggregate` and `list_collections` tools, plus `insert_documents`, `update_documents` and `delete_documents` with `--mcp-allow-writes`. Tool calls run through the full interceptor chain, so JWT/API-key auth, security rules, rate limiting and the circuit breaker apply to agents exactly as to SDK clients. `$where`, `$function` and `$accumulator` are always refused. `--mcp-max-results` caps results (default 100).
+
+## [1.1.0] - 2026-12-19
+
+### Added
 - **Browser and edge support**: the server now speaks gRPC, gRPC-Web and the Connect protocol (protobuf or JSON) on one port, using connect-go with vanguardgrpc. Existing gRPC clients keep working unchanged.
 - `--cors-origins` / `CORS_ORIGINS` to allow browser calls from other origins.
 - Standard `grpc.health.v1.Health` service and gRPC reflection v1 (v1alpha kept).

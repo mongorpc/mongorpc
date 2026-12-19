@@ -6,6 +6,7 @@ import (
 	"crypto/subtle"
 	"fmt"
 	"log/slog"
+	"time"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
@@ -27,6 +28,26 @@ type Server struct {
 	rules       *rules.Engine
 	adminKey    string
 	adminSecret string
+
+	watchHeartbeat time.Duration
+}
+
+// DefaultWatchHeartbeat is how often an idle Watch stream sends its latest
+// resume token when no heartbeat interval is configured.
+const DefaultWatchHeartbeat = 10 * time.Second
+
+// SetWatchHeartbeat sets how long a Watch stream may go without sending
+// anything before it sends an event-less response carrying its latest resume
+// token. Zero or less restores the default.
+func (s *Server) SetWatchHeartbeat(d time.Duration) {
+	s.watchHeartbeat = d
+}
+
+func (s *Server) watchHeartbeatInterval() time.Duration {
+	if s.watchHeartbeat <= 0 {
+		return DefaultWatchHeartbeat
+	}
+	return s.watchHeartbeat
 }
 
 // NewServer creates a new MongoRPC server.

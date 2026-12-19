@@ -17,6 +17,7 @@ A high-performance gRPC proxy for MongoDB, enabling seamless database access fro
 - ✅ **API-Key Authentication** - Enabled with `--api-keys`
 - 🚧 **Security Rules (preview)** - Per-collection access rules written in CEL. Not yet enforced on streaming RPCs or every write RPC, so do not rely on them alone to protect data
 - ✅ **MCP server for AI agents** - Built-in, stateless [Model Context Protocol](docs/mcp.md) endpoint (`--mcp`), gated by the same auth and rules
+- ✅ **Resumable subscriptions** - `Watch` streams carry resume tokens and heartbeats, so clients reconnect without missing changes ([docs/watch.md](docs/watch.md))
 - ✅ **Observability** - OpenTelemetry tracing, Prometheus metrics, health checks and rate limiting
 - ✅ **Modern Go** - Built with Go 1.24+, mongo-driver v2, and structured logging
 
@@ -73,6 +74,7 @@ Or build locally with `docker build -t mongorpc .`.
 | `--database` | `MONGODB_DATABASE` | `mongorpc` | Default database |
 | `--debug` | `DEBUG` | `false` | Enable debug logging |
 | `--cors-origins` | `CORS_ORIGINS` | (none) | Browser origins allowed to call the API (`*` for any); CORS is off when empty |
+| `--watch-heartbeat` | `MONGORPC_WATCH_HEARTBEAT` | `10s` | How often an idle `Watch` stream sends its latest resume token (see [docs/watch.md](docs/watch.md)) |
 | `--mcp` | `MONGORPC_MCP` | `false` | Serve an MCP endpoint for AI agents at `/mcp` (see [docs/mcp.md](docs/mcp.md)) |
 | `--mcp-allow-writes` | `MONGORPC_MCP_ALLOW_WRITES` | `false` | Also expose the MCP insert, update and delete tools |
 

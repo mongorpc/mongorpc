@@ -129,6 +129,12 @@ func main() {
 				EnvVars: []string{"CIRCUIT_BREAKER_TIMEOUT"},
 				Value:   30 * time.Second,
 			},
+			&cli.DurationFlag{
+				Name:    "watch-heartbeat",
+				Usage:   "How often an idle Watch stream sends its latest resume token",
+				EnvVars: []string{"MONGORPC_WATCH_HEARTBEAT"},
+				Value:   mongorpcapi.DefaultWatchHeartbeat,
+			},
 			&cli.BoolFlag{
 				Name:    "debug",
 				Usage:   "Enable debug logging",
@@ -327,6 +333,7 @@ func run(c *cli.Context) error {
 		slog.Info("Admin API enabled")
 	}
 	mongorpcService := mongorpcapi.NewServer(mongoClient, rulesEngine, adminKey, adminSecret)
+	mongorpcService.SetWatchHeartbeat(c.Duration("watch-heartbeat"))
 	mongorpcv1.RegisterMongoRPCServer(registrar, mongorpcService)
 
 	// Standard gRPC health checks, without auth so load balancers and

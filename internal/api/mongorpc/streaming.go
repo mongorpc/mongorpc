@@ -2,12 +2,18 @@
 package mongorpc
 
 import (
+	"bytes"
+	"context"
+	"errors"
 	"log/slog"
+	"time"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	mongorpcv1 "github.com/mongorpc/mongorpc/gen/mongorpc/v1"
 	"github.com/mongorpc/mongorpc/internal/auth"
@@ -159,6 +165,15 @@ func (s *Server) RunQuery(req *mongorpcv1.RunQueryRequest, stream mongorpcv1.Mon
 }
 
 // Watch watches a collection for changes (change streams).
+//
+// The stream is resumable: the first response carries no event and the
+// stream's starting resume token, every event carries its own token, and an
+// event-less heartbeat with the latest post-batch token is sent whenever no
+// response has gone out for the heartbeat interval (including while events
+// are being dropped by rules). A client that reconnects with resume_after set
+// to the last token it saw receives every change it missed. If that point has
+// fallen off the oplog the stream fails with codes.OutOfRange, which tells the
+// client to re-read its data before watching again.
 func (s *Server) Watch(req *mongorpcv1.WatchRequest, stream mongorpcv1.MongoRPC_WatchServer) error {
 	if req.Database == "" || req.Collection == "" {
 		return status.Error(codes.InvalidArgument, "database and collection are required")
@@ -169,157 +184,268 @@ func (s *Server) Watch(req *mongorpcv1.WatchRequest, stream mongorpcv1.MongoRPC_
 	bypassRules := s.isAdmin(ctx)
 	slog.Debug("Watch", "database", req.Database, "collection", req.Collection)
 
-	// Get collection
 	coll := s.db.Client().Database(req.Database).Collection(req.Collection)
 
-	// Build pipeline for change stream
-	pipeline := bson.A{}
-	if len(req.Pipeline) > 0 {
-		for _, stage := range req.Pipeline {
-			stageDoc, err := pipelineStageToBSON(stage)
-			if err != nil {
-				return status.Errorf(codes.InvalidArgument, "invalid pipeline stage: %v", err)
-			}
-			pipeline = append(pipeline, stageDoc)
-		}
+	pipeline, err := watchPipeline(req.Pipeline, bypassRules)
+	if err != nil {
+		return err
 	}
 
-	// Build options
-	opts := options.ChangeStream()
-	// FORCE UpdateLookup to ensure we have data for rules
-	opts.SetFullDocument(options.UpdateLookup)
-
-	if req.Options != nil {
-		if req.Options.BatchSize > 0 {
-			opts.SetBatchSize(req.Options.BatchSize)
-		}
-		if len(req.Options.ResumeAfter) > 0 {
-			var resumeToken bson.Raw
-			if err := bson.Unmarshal(req.Options.ResumeAfter, &resumeToken); err == nil {
-				opts.SetResumeAfter(resumeToken)
-			}
-		}
+	opts, err := changeStreamOptions(req.Options)
+	if err != nil {
+		return err
 	}
 
-	// FORCE UpdateLookup to ensure we have data for rules
-	opts.SetFullDocument(options.UpdateLookup)
-
-	// Start change stream
 	changeStream, err := coll.Watch(ctx, pipeline, opts)
 	if err != nil {
-		return status.Errorf(codes.Internal, "failed to start change stream: %v", err)
+		return changeStreamError("failed to start change stream", err)
 	}
-	defer changeStream.Close(ctx)
+	defer changeStream.Close(context.WithoutCancel(ctx))
 
-	// Stream changes
-	for changeStream.Next(ctx) {
-		var change bson.M
-		if err := changeStream.Decode(&change); err != nil {
+	heartbeat := s.watchHeartbeatInterval()
+	lastSent := time.Now()
+
+	sendToken := func() error {
+		token := changeStream.ResumeToken()
+		if token == nil {
+			return nil
+		}
+		lastSent = time.Now()
+		if err := stream.Send(&mongorpcv1.WatchResponse{ResumeToken: token}); err != nil {
+			return status.Errorf(codes.Unavailable, "failed to send resume token: %v", err)
+		}
+		return nil
+	}
+
+	// Give the client a resume point before any change happens.
+	if err := sendToken(); err != nil {
+		return err
+	}
+
+	for {
+		if !changeStream.TryNext(ctx) {
+			if err := changeStream.Err(); err != nil {
+				if ctx.Err() != nil {
+					return nil // client went away
+				}
+				return changeStreamError("change stream error", err)
+			}
+			if ctx.Err() != nil {
+				return nil
+			}
+			if time.Since(lastSent) >= heartbeat {
+				if err := sendToken(); err != nil {
+					return err
+				}
+			}
+			continue
+		}
+
+		change, err := decodeChange(changeStream.Current)
+		if err != nil {
 			return status.Errorf(codes.Internal, "failed to decode change: %v", err)
 		}
 
-		// Security Check: Evaluate rules
-		var op rules.Operation = rules.OpRead
-		var resource map[string]interface{}
-
-		// Use fullDocument as resource data
-		if fullDoc, ok := change["fullDocument"].(bson.M); ok {
-			resource = fullDoc
-		}
-
-		// Handle Deletes: Deletes might not have fullDocument.
-		// For MVP: If no fullDocument (delete), we allow if rule matches ID or doesn't check 'resource.data'
-		if opType, ok := change["operationType"].(string); ok && opType == "delete" {
-			// Extract document key for delete check if needed
-			if docKey, ok := change["documentKey"].(bson.M); ok {
-				if id, ok := docKey["_id"].(bson.ObjectID); ok {
-					if resource == nil {
-						resource = make(map[string]interface{})
-					}
-					resource["_id"] = id.Hex()
+		if s.rules != nil && !bypassRules && !s.changeAllowed(ctx, req, principal, change) {
+			// Dropped by rules; keep the client's resume point moving anyway.
+			if time.Since(lastSent) >= heartbeat {
+				if err := sendToken(); err != nil {
+					return err
 				}
 			}
+			continue
 		}
 
-		ruleReq := &rules.Request{
-			Operation:    op,
-			Database:     req.Database,
-			Collection:   req.Collection,
-			ExistingData: resource,
+		resp := &mongorpcv1.WatchResponse{
+			Event:       changeToEvent(req.Database, req.Collection, change),
+			ResumeToken: changeStream.ResumeToken(),
 		}
-		rules.ApplyPrincipal(ruleReq, principal)
+		lastSent = time.Now()
+		if err := stream.Send(resp); err != nil {
+			return status.Errorf(codes.Unavailable, "failed to send change: %v", err)
+		}
+	}
+}
 
-		if s.rules != nil && !bypassRules {
-			allowed, err := s.rules.Evaluate(ctx, ruleReq)
-			if err != nil {
-				slog.Error("Rule evaluation error", "error", err)
-				// Fail shut: if evaluation errors, deny access
-				continue
+// decodeChange decodes a change stream document with every nested document
+// as a bson.M, which is what the rules engine and bsonToDocument expect. The
+// driver's default would decode fullDocument and documentKey as bson.D.
+func decodeChange(raw bson.Raw) (bson.M, error) {
+	dec := bson.NewDecoder(bson.NewDocumentReader(bytes.NewReader(raw)))
+	dec.DefaultDocumentM()
+	var change bson.M
+	if err := dec.Decode(&change); err != nil {
+		return nil, err
+	}
+	return change, nil
+}
+
+// watchPipeline converts a Watch pipeline. Callers that are subject to rules
+// may only filter with $match: any other stage could reshape fullDocument
+// before the rules see it.
+func watchPipeline(stages []*mongorpcv1.PipelineStage, trusted bool) (bson.A, error) {
+	pipeline := bson.A{}
+	for _, stage := range stages {
+		if _, isMatch := stage.GetStageType().(*mongorpcv1.PipelineStage_Match); !isMatch && !trusted {
+			return nil, status.Error(codes.InvalidArgument, "watch pipelines may only contain $match stages")
+		}
+		stageDoc, err := pipelineStageToBSON(stage)
+		if err != nil {
+			return nil, status.Errorf(codes.InvalidArgument, "invalid pipeline stage: %v", err)
+		}
+		pipeline = append(pipeline, stageDoc)
+	}
+	return pipeline, nil
+}
+
+// changeStreamOptions builds driver options from the request. fullDocument is
+// always updateLookup so rules can see the document behind every update.
+func changeStreamOptions(o *mongorpcv1.ChangeStreamOptions) (*options.ChangeStreamOptionsBuilder, error) {
+	opts := options.ChangeStream().SetFullDocument(options.UpdateLookup)
+	if o == nil {
+		return opts, nil
+	}
+	if o.BatchSize > 0 {
+		opts.SetBatchSize(o.BatchSize)
+	}
+	if o.MaxAwaitTimeMs > 0 {
+		opts.SetMaxAwaitTime(time.Duration(o.MaxAwaitTimeMs) * time.Millisecond)
+	}
+
+	starts := 0
+	if len(o.ResumeAfter) > 0 {
+		token, err := resumeToken(o.ResumeAfter, "resume_after")
+		if err != nil {
+			return nil, err
+		}
+		opts.SetResumeAfter(token)
+		starts++
+	}
+	if len(o.StartAfter) > 0 {
+		token, err := resumeToken(o.StartAfter, "start_after")
+		if err != nil {
+			return nil, err
+		}
+		opts.SetStartAfter(token)
+		starts++
+	}
+	if t := o.StartAtOperationTime; t != nil {
+		opts.SetStartAtOperationTime(&bson.Timestamp{T: uint32(t.GetSeconds()), I: uint32(t.GetNanos())})
+		starts++
+	}
+	if starts > 1 {
+		return nil, status.Error(codes.InvalidArgument, "set at most one of resume_after, start_after and start_at_operation_time")
+	}
+	return opts, nil
+}
+
+// resumeToken validates a client-supplied token, which is the BSON document
+// the server sent in WatchResponse.resume_token.
+func resumeToken(b []byte, field string) (bson.Raw, error) {
+	token := bson.Raw(b)
+	if err := token.Validate(); err != nil {
+		return nil, status.Errorf(codes.InvalidArgument, "invalid %s token: %v", field, err)
+	}
+	return token, nil
+}
+
+// MongoDB error codes that mean a change stream cannot continue from the
+// requested point.
+var resumeLostCodes = []int{
+	260, // InvalidResumeToken
+	280, // ChangeStreamFatalError
+	286, // ChangeStreamHistoryLost
+}
+
+// changeStreamError maps a change stream failure to a gRPC status. A lost
+// resume point becomes OutOfRange so clients know to resync instead of retry.
+func changeStreamError(msg string, err error) error {
+	var se mongo.ServerError
+	if errors.As(err, &se) {
+		for _, code := range resumeLostCodes {
+			if se.HasErrorCode(code) {
+				return status.Errorf(codes.OutOfRange, "resume point no longer available; resync required: %v", err)
 			}
-			if !allowed {
-				// Silently drop unauthorized event
-				continue
-			}
 		}
+	}
+	return status.Errorf(codes.Internal, "%s: %v", msg, err)
+}
 
-		// Build change event
-		event := &mongorpcv1.ChangeEvent{
-			Database:   req.Database,
-			Collection: req.Collection,
-		}
+// changeAllowed evaluates the collection's read rule against a change event.
+func (s *Server) changeAllowed(ctx context.Context, req *mongorpcv1.WatchRequest, principal *auth.Principal, change bson.M) bool {
+	var resource map[string]interface{}
+	if fullDoc, ok := change["fullDocument"].(bson.M); ok {
+		resource = fullDoc
+	}
 
-		// Extract operation type
-		if opType, ok := change["operationType"].(string); ok {
-			switch opType {
-			case "insert":
-				event.OperationType = mongorpcv1.ChangeEventType_INSERT
-			case "update":
-				event.OperationType = mongorpcv1.ChangeEventType_UPDATE
-			case "replace":
-				event.OperationType = mongorpcv1.ChangeEventType_REPLACE
-			case "delete":
-				event.OperationType = mongorpcv1.ChangeEventType_DELETE
-			case "drop":
-				event.OperationType = mongorpcv1.ChangeEventType_DROP
-			case "invalidate":
-				event.OperationType = mongorpcv1.ChangeEventType_INVALIDATE
-			}
-		}
-
-		// Extract full document if present
-		if fullDoc, ok := change["fullDocument"].(bson.M); ok {
-			doc, _ := bsonToDocument(fullDoc)
-			event.FullDocument = doc
-		}
-
-		// Extract document key
+	// Deletes carry no fullDocument; rules see only the document id.
+	if opType, _ := change["operationType"].(string); opType == "delete" {
 		if docKey, ok := change["documentKey"].(bson.M); ok {
 			if id, ok := docKey["_id"].(bson.ObjectID); ok {
-				event.DocumentKey = &mongorpcv1.ObjectId{Hex: id.Hex()}
+				if resource == nil {
+					resource = make(map[string]interface{})
+				}
+				resource["_id"] = id.Hex()
 			}
 		}
+	}
 
-		// Build response
-		resp := &mongorpcv1.WatchResponse{
-			Event: event,
-		}
+	ruleReq := &rules.Request{
+		Operation:    rules.OpRead,
+		Database:     req.Database,
+		Collection:   req.Collection,
+		ExistingData: resource,
+	}
+	rules.ApplyPrincipal(ruleReq, principal)
 
-		// Extract resume token
-		if token := changeStream.ResumeToken(); token != nil {
-			tokenBytes, _ := bson.Marshal(token)
-			resp.ResumeToken = tokenBytes
-		}
+	allowed, err := s.rules.Evaluate(ctx, ruleReq)
+	if err != nil {
+		slog.Error("Rule evaluation error", "error", err)
+		return false // fail shut
+	}
+	return allowed
+}
 
-		if err := stream.Send(resp); err != nil {
-			return status.Errorf(codes.Internal, "failed to send change: %v", err)
+// changeToEvent converts a decoded change stream document to a ChangeEvent.
+func changeToEvent(database, collection string, change bson.M) *mongorpcv1.ChangeEvent {
+	event := &mongorpcv1.ChangeEvent{
+		Database:   database,
+		Collection: collection,
+	}
+
+	switch change["operationType"] {
+	case "insert":
+		event.OperationType = mongorpcv1.ChangeEventType_INSERT
+	case "update":
+		event.OperationType = mongorpcv1.ChangeEventType_UPDATE
+	case "replace":
+		event.OperationType = mongorpcv1.ChangeEventType_REPLACE
+	case "delete":
+		event.OperationType = mongorpcv1.ChangeEventType_DELETE
+	case "drop":
+		event.OperationType = mongorpcv1.ChangeEventType_DROP
+	case "invalidate":
+		event.OperationType = mongorpcv1.ChangeEventType_INVALIDATE
+	}
+
+	if fullDoc, ok := change["fullDocument"].(bson.M); ok {
+		doc, _ := bsonToDocument(fullDoc)
+		event.FullDocument = doc
+	}
+
+	if docKey, ok := change["documentKey"].(bson.M); ok {
+		if id, ok := docKey["_id"].(bson.ObjectID); ok {
+			event.DocumentKey = &mongorpcv1.ObjectId{Hex: id.Hex()}
 		}
 	}
 
-	if err := changeStream.Err(); err != nil {
-		return status.Errorf(codes.Internal, "change stream error: %v", err)
+	// cluster_time carries the oplog timestamp: seconds, with the increment
+	// in nanos, so it can be passed back as start_at_operation_time.
+	if ts, ok := change["clusterTime"].(bson.Timestamp); ok {
+		event.ClusterTime = &timestamppb.Timestamp{Seconds: int64(ts.T), Nanos: int32(ts.I)}
 	}
 
-	return nil
+	return event
 }
 
 // BatchGetDocuments gets multiple documents by ID with streaming.
