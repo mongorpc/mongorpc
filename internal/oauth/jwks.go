@@ -119,7 +119,10 @@ func (s *keySet) fetch(ctx context.Context) (map[string]crypto.PublicKey, error)
 	if err != nil {
 		return nil, fmt.Errorf("fetch JWKS: %w", err)
 	}
-	defer resp.Body.Close()
+	defer func() {
+		// The body has been read; a close error changes nothing.
+		_ = resp.Body.Close()
+	}()
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("fetch JWKS: %s", resp.Status)
 	}

@@ -84,8 +84,10 @@ type Config struct {
 type Verifier struct {
 	cfg      Config
 	audience string
-	keys     *keySet
-	now      func() time.Time
+	// resourceURL is cfg.Resource, parsed.
+	resourceURL *url.URL
+	keys        *keySet
+	now         func() time.Time
 
 	jwksMu  sync.Mutex
 	jwksURL string
@@ -125,7 +127,11 @@ func New(cfg Config) (*Verifier, error) {
 	if cfg.KeyRefresh <= 0 {
 		cfg.KeyRefresh = time.Hour
 	}
-	v := &Verifier{cfg: cfg, audience: cfg.Audience, now: time.Now, jwksURL: cfg.JWKSURL}
+	resourceURL, err := url.Parse(cfg.Resource)
+	if err != nil {
+		return nil, fmt.Errorf("oauth: resource: %w", err)
+	}
+	v := &Verifier{cfg: cfg, audience: cfg.Audience, resourceURL: resourceURL, now: time.Now, jwksURL: cfg.JWKSURL}
 	if v.audience == "" {
 		v.audience = cfg.Resource
 	}
@@ -265,7 +271,7 @@ func tokenScopes(claims jwt.MapClaims) []string {
 // MetadataURL is the absolute URL of the resource's protected resource
 // metadata, as given in WWW-Authenticate challenges.
 func (v *Verifier) MetadataURL() string {
-	u, _ := url.Parse(v.cfg.Resource)
+	u := *v.resourceURL
 	u.Path = v.MetadataPath()
 	u.RawPath = ""
 	return u.String()
@@ -274,8 +280,7 @@ func (v *Verifier) MetadataURL() string {
 // MetadataPath is where the metadata is served: the well-known prefix
 // followed by the resource URI's path (RFC 9728 section 3.1).
 func (v *Verifier) MetadataPath() string {
-	u, _ := url.Parse(v.cfg.Resource)
-	return MetadataPrefix + strings.TrimSuffix(u.Path, "/")
+	return MetadataPrefix + strings.TrimSuffix(v.resourceURL.Path, "/")
 }
 
 // Metadata returns the protected resource metadata document.
