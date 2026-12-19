@@ -61,12 +61,12 @@ func TestLocalChannel(t *testing.T) {
 	}
 	n := 0
 	for {
-		_, err := rs.Recv()
-		if err == io.EOF {
+		_, recvErr := rs.Recv()
+		if recvErr == io.EOF {
 			break
 		}
-		if err != nil {
-			t.Fatal(err)
+		if recvErr != nil {
+			t.Fatal(recvErr)
 		}
 		n++
 	}
@@ -78,7 +78,8 @@ func TestLocalChannel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := rs.Recv(); status.Code(err) != codes.Unauthenticated {
+	_, err = rs.Recv()
+	if status.Code(err) != codes.Unauthenticated {
 		t.Errorf("stream without key: %v", err)
 	}
 
@@ -88,7 +89,7 @@ func TestLocalChannel(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := rs.Recv(); err != nil {
+	if _, err = rs.Recv(); err != nil {
 		t.Fatal(err)
 	}
 	cancel()

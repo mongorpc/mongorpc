@@ -360,8 +360,8 @@ func (s *Server) find(ctx context.Context, req *mcp.CallToolRequest, in findIn) 
 		return nil, documentsOut{}, toolError(err)
 	}
 	out, err := collect(limit, func() (*mongorpcv1.Document, error) {
-		msg, err := stream.Recv()
-		return msg.GetDocument(), err
+		msg, recvErr := stream.Recv()
+		return msg.GetDocument(), recvErr
 	})
 	return nil, out, toolError(err)
 }
@@ -407,8 +407,8 @@ func (s *Server) aggregate(ctx context.Context, req *mcp.CallToolRequest, in agg
 		return nil, documentsOut{}, toolError(err)
 	}
 	out, err := collect(s.cfg.MaxResults, func() (*mongorpcv1.Document, error) {
-		msg, err := stream.Recv()
-		return msg.GetDocument(), err
+		msg, recvErr := stream.Recv()
+		return msg.GetDocument(), recvErr
 	})
 	return nil, out, toolError(err)
 }
@@ -443,9 +443,9 @@ func (s *Server) insert(ctx context.Context, req *mcp.CallToolRequest, in insert
 	}
 	docs := make([]*mongorpcv1.Document, 0, len(in.Documents))
 	for i, d := range in.Documents {
-		doc, err := toDocument(d)
-		if err != nil {
-			return nil, insertOut{}, fmt.Errorf("documents[%d]: %w", i, err)
+		doc, docErr := toDocument(d)
+		if docErr != nil {
+			return nil, insertOut{}, fmt.Errorf("documents[%d]: %w", i, docErr)
 		}
 		docs = append(docs, doc)
 	}
