@@ -95,7 +95,7 @@ func authorize(ctx context.Context, engine *Engine, fullMethod string, req inter
 				// For example CountDocuments or Aggregate against a rule on
 				// `existing`: there is no single document to decide it on.
 				slog.Warn("Access denied: rule needs a document", "method", fullMethod, "operation", c.Operation, "collection", c.Collection, "error", err)
-				return status.Error(codes.PermissionDenied, "access denied: this collection's rule reads `existing`, so only document reads (get, list, query, watch) are allowed")
+				return status.Error(codes.PermissionDenied, "access denied: this collection's rule reads `existing`, which this RPC cannot check per document")
 			}
 			slog.Error("Rules evaluation error", "method", fullMethod, "error", err)
 			return status.Error(codes.Internal, "rules evaluation failed")
@@ -126,6 +126,12 @@ func ApplyPrincipal(req *Request, p *auth.Principal) {
 	req.Method = string(p.Method)
 	req.Scopes = p.Scopes
 	req.Claims = p.Claims
+}
+
+// UpdateIncoming is what an update rule sees as `incoming`: the update
+// operators, keyed by name (for example incoming['$set']).
+func UpdateIncoming(spec *mongorpcv1.UpdateSpec) map[string]interface{} {
+	return updateSpecToMap(spec)
 }
 
 func updateSpecToMap(spec *mongorpcv1.UpdateSpec) map[string]interface{} {

@@ -277,3 +277,33 @@ func TestRulesInterceptor_DocumentIndependentReadRuleStillDeniesEarly(t *testing
 	e := newTestEngine(t, RuleConfig{Path: "d/c", Operation: "read", Allow: "auth.userId != ''"})
 	wantCode(t, callUnary(t, e, context.Background(), svc+"ListDocuments", &mongorpcv1.ListDocumentsRequest{Database: "d", Collection: "c"}), codes.PermissionDenied)
 }
+
+func TestRulesInterceptor_PerDocumentWrites(t *testing.T) {
+	e := newTestEngine(t,
+		RuleConfig{Path: "d/c", Operation: "update", Allow: "existing.owner == auth.userId"},
+		RuleConfig{Path: "d/c", Operation: "delete", Allow: "existing.owner == auth.userId"},
+	)
+	ctx := auth.WithPrincipal(context.Background(), &auth.Principal{Method: auth.MethodJWT, UserID: "bob"})
+
+	// Updates and deletes by id or filter are left to the handler, which
+	// checks the rule against each stored document.
+	for method, req := range map[string]interface{}{
+		"UpdateDocument": &mongorpcv1.UpdateDocumentRequest{Database: "d", Collection: "c", Id: &mongorpcv1.ObjectId{Hex: "x"}},
+		"DeleteDocument": &mongorpcv1.DeleteDocumentRequest{Database: "d", Collection: "c", Id: &mongorpcv1.ObjectId{Hex: "x"}},
+		"UpdateMany":     &mongorpcv1.UpdateManyRequest{Database: "d", Collection: "c"},
+		"DeleteMany":     &mongorpcv1.DeleteManyRequest{Database: "d", Collection: "c"},
+	} {
+		if err := callUnary(t, e, ctx, svc+method, req); err != nil {
+			t.Fatalf("%s: %v", method, err)
+		}
+	}
+	// Writes the server cannot check per document are denied, not an internal error.
+	wantCode(t, callUnary(t, e, ctx, svc+"FindOneAndDelete", &mongorpcv1.FindOneAndDeleteRequest{Database: "d", Collection: "c"}), codes.PermissionDenied)
+	wantCode(t, callUnary(t, e, ctx, svc+"BulkWrite", &mongorpcv1.BulkWriteRequest{BulkWrite: &mongorpcv1.BulkWrite{Database: "d", Collection: "c",
+		Operations: []*mongorpcv1.BulkWriteOperation{{Operation: &mongorpcv1.BulkWriteOperation_Delete{Delete: &mongorpcv1.DeleteOperation{}}}}}}), codes.PermissionDenied)
+}
+
+func TestRulesInterceptor_DocumentIndependentWriteRuleStillDeniesEarly(t *testing.T) {
+	e := newTestEngine(t, RuleConfig{Path: "d/c", Operation: "delete", Allow: "auth.userId != ''"})
+	wantCode(t, callUnary(t, e, context.Background(), svc+"DeleteDocument", &mongorpcv1.DeleteDocumentRequest{Database: "d", Collection: "c", Id: &mongorpcv1.ObjectId{Hex: "x"}}), codes.PermissionDenied)
+}

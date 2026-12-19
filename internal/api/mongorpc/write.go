@@ -6,11 +6,13 @@ import (
 	"log/slog"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
 	mongorpcv1 "github.com/mongorpc/mongorpc/gen/mongorpc/v1"
+	"github.com/mongorpc/mongorpc/internal/rules"
 )
 
 // updateDocument updates an existing document.
@@ -51,10 +53,16 @@ func (s *Server) updateDocument(ctx context.Context, req *mongorpcv1.UpdateDocum
 		opts.SetUpsert(true)
 	}
 
-	// Execute update
-	result, err := coll.UpdateOne(ctx, filter, update, opts)
+	// Execute update, checking an update rule that reads `existing`
+	// against the stored document.
+	var result *mongo.UpdateResult
+	if w := s.writeRule(ctx, rules.OpUpdate, req.Database, req.Collection, rules.UpdateIncoming(req.Update)); w != nil {
+		result, err = w.updateOne(ctx, coll, filter, update, req.Upsert)
+	} else {
+		result, err = coll.UpdateOne(ctx, filter, update, opts)
+	}
 	if err != nil {
-		return nil, status.Errorf(codes.Internal, "failed to update document: %v", err)
+		return nil, writeError("failed to update document", err)
 	}
 
 	response := &mongorpcv1.UpdateDocumentResponse{
@@ -64,14 +72,9 @@ func (s *Server) updateDocument(ctx context.Context, req *mongorpcv1.UpdateDocum
 		},
 	}
 
-	// If requested, return the updated document
+	// If requested, return the updated document, when the caller may read it.
 	if req.ReturnDocument {
-		var updatedDoc bson.M
-		err = coll.FindOne(ctx, filter).Decode(&updatedDoc)
-		if err == nil {
-			doc, _ := bsonToDocument(updatedDoc)
-			response.Document = doc
-		}
+		response.Document = s.readBack(ctx, coll, req.Database, req.Collection, filter)
 	}
 
 	// Check for upserted ID
@@ -120,10 +123,16 @@ func (s *Server) updateMany(ctx context.Context, req *mongorpcv1.UpdateManyReque
 		opts.SetUpsert(true)
 	}
 
-	// Execute update
-	result, err := coll.UpdateMany(ctx, filter, update, opts)
+	// Execute update, checking an update rule that reads `existing`
+	// against every stored document.
+	var result *mongo.UpdateResult
+	if w := s.writeRule(ctx, rules.OpUpdate, req.Database, req.Collection, rules.UpdateIncoming(req.Update)); w != nil {
+		result, err = w.updateMany(ctx, coll, filter, update, req.Upsert)
+	} else {
+		result, err = coll.UpdateMany(ctx, filter, update, opts)
+	}
 	if err != nil {
-		return nil, status.Errorf(codes.Internal, "failed to update documents: %v", err)
+		return nil, writeError("failed to update documents", err)
 	}
 
 	response := &mongorpcv1.UpdateManyResponse{
@@ -257,15 +266,25 @@ func (s *Server) deleteMany(ctx context.Context, req *mongorpcv1.DeleteManyReque
 		}
 	}
 
-	// Execute delete
-	result, err := coll.DeleteMany(ctx, filter)
-	if err != nil {
-		return nil, status.Errorf(codes.Internal, "failed to delete documents: %v", err)
+	// Execute delete, checking a delete rule that reads `existing` against
+	// every stored document.
+	var deleted int64
+	if w := s.writeRule(ctx, rules.OpDelete, req.Database, req.Collection, nil); w != nil {
+		var err error
+		if deleted, err = w.deleteMany(ctx, coll, filter); err != nil {
+			return nil, writeError("failed to delete documents", err)
+		}
+	} else {
+		result, err := coll.DeleteMany(ctx, filter)
+		if err != nil {
+			return nil, status.Errorf(codes.Internal, "failed to delete documents: %v", err)
+		}
+		deleted = result.DeletedCount
 	}
 
 	return &mongorpcv1.DeleteManyResponse{
 		WriteResult: &mongorpcv1.WriteResult{
-			DeletedCount: result.DeletedCount,
+			DeletedCount: deleted,
 		},
 	}, nil
 }
