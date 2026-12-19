@@ -328,6 +328,9 @@ func isMatchStage(stage *mongorpcv1.PipelineStage) bool {
 
 // changeStreamOptions builds driver options from the request. fullDocument is
 // always updateLookup so rules can see the document behind every update.
+// maxTimestampNanos is the largest nanos a google.protobuf.Timestamp allows.
+const maxTimestampNanos = 999_999_999
+
 func changeStreamOptions(o *mongorpcv1.ChangeStreamOptions) (*options.ChangeStreamOptionsBuilder, error) {
 	opts := options.ChangeStream().SetFullDocument(options.UpdateLookup)
 	if o == nil {
@@ -464,8 +467,9 @@ func changeToEvent(database, collection string, change bson.M) *mongorpcv1.Chang
 	}
 
 	// cluster_time carries the oplog timestamp: seconds, with the increment
-	// in nanos, so it can be passed back as start_at_operation_time.
-	if ts, ok := change["clusterTime"].(bson.Timestamp); ok && ts.I <= math.MaxInt32 {
+	// in nanos, so it can be passed back as start_at_operation_time. It is
+	// left off when the increment is outside the valid protobuf nanos range.
+	if ts, ok := change["clusterTime"].(bson.Timestamp); ok && ts.I <= maxTimestampNanos {
 		event.ClusterTime = &timestamppb.Timestamp{Seconds: int64(ts.T), Nanos: int32(ts.I)}
 	}
 
