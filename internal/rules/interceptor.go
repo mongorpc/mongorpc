@@ -5,173 +5,113 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"strings"
 
-	mongorpcv1 "github.com/mongorpc/mongorpc/gen/mongorpc/v1"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
+
+	mongorpcv1 "github.com/mongorpc/mongorpc/gen/mongorpc/v1"
+	"github.com/mongorpc/mongorpc/internal/auth"
 )
 
 // RulesInterceptor creates a gRPC interceptor that enforces security rules.
+//
+// Every MongoRPC method must be mapped by PlanChecks; unmapped methods are
+// denied. Identity comes only from the verified principal placed in the
+// context by the authentication interceptor, never from client metadata.
 func RulesInterceptor(engine *Engine) grpc.UnaryServerInterceptor {
 	return func(ctx context.Context, req interface{}, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (interface{}, error) {
-		// Extract operation info from method name
-		operation := extractOperation(info.FullMethod)
-		if operation == "" {
-			// Unknown operation, allow by default
-			return handler(ctx, req)
+		if err := authorize(ctx, engine, info.FullMethod, req); err != nil {
+			return nil, err
 		}
-
-		// Extract resource info from request
-		database, collection, docID := extractResourceInfo(req)
-		if database == "" {
-			// No resource info, skip rules check
-			return handler(ctx, req)
-		}
-
-		// Extract auth info from context
-		userID, userEmail, isAdmin := extractAuthInfo(ctx)
-
-		// Build rules request
-		rulesReq := &Request{
-			UserID:       userID,
-			UserEmail:    userEmail,
-			IsAdmin:      isAdmin,
-			Database:     database,
-			Collection:   collection,
-			DocumentID:   docID,
-			Operation:    operation,
-			IncomingData: extractIncomingData(req),
-		}
-
-		// Evaluate rules
-		allowed, err := engine.Evaluate(ctx, rulesReq)
-		if err != nil {
-			slog.Error("Rules evaluation error", "error", err)
-			return nil, status.Error(codes.Internal, "rules evaluation failed")
-		}
-
-		if !allowed {
-			slog.Warn("Access denied by rules",
-				"method", info.FullMethod,
-				"database", database,
-				"collection", collection,
-				"user", userID,
-			)
-			return nil, status.Error(codes.PermissionDenied, "access denied")
-		}
-
 		return handler(ctx, req)
 	}
 }
 
-// StreamRulesInterceptor creates a streaming interceptor for rules enforcement.
+// StreamRulesInterceptor creates a streaming interceptor for rules
+// enforcement. Each message received from the client is checked before the
+// handler sees it.
 func StreamRulesInterceptor(engine *Engine) grpc.StreamServerInterceptor {
 	return func(srv interface{}, ss grpc.ServerStream, info *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
-		// For streaming RPCs, we check at stream start
-		operation := extractOperation(info.FullMethod)
-		if operation == "" {
+		if isPassthrough(info.FullMethod) {
 			return handler(srv, ss)
 		}
-
-		// For now, allow streaming operations
-		// Full implementation would wrap the stream
-		return handler(srv, ss)
+		return handler(srv, &rulesStream{ServerStream: ss, engine: engine, method: info.FullMethod})
 	}
 }
 
-// extractOperation maps gRPC method names to operations.
-func extractOperation(method string) Operation {
-	// Parse method name: /package.Service/Method
-	parts := strings.Split(method, "/")
-	if len(parts) < 3 {
-		return ""
-	}
-	methodName := parts[2]
-
-	switch {
-	case strings.HasPrefix(methodName, "Get"), strings.HasPrefix(methodName, "List"):
-		return OpRead
-	case strings.HasPrefix(methodName, "Create"), strings.HasPrefix(methodName, "Insert"):
-		return OpCreate
-	case strings.HasPrefix(methodName, "Update"):
-		return OpUpdate
-	case strings.HasPrefix(methodName, "Delete"):
-		return OpDelete
-	case strings.HasPrefix(methodName, "Run"), strings.HasPrefix(methodName, "Aggregate"):
-		return OpRead
-	case strings.HasPrefix(methodName, "Watch"):
-		return OpRead
-	default:
-		return ""
-	}
+// rulesStream checks every inbound message against the rules.
+type rulesStream struct {
+	grpc.ServerStream
+	engine *Engine
+	method string
 }
 
-// extractResourceInfo extracts database/collection/docID from request.
-func extractResourceInfo(req interface{}) (database, collection, docID string) {
-	// Use reflection or type assertion to extract fields
-	// This is a simplified version using type assertion
-	type hasDatabase interface {
-		GetDatabase() string
+func (s *rulesStream) RecvMsg(m interface{}) error {
+	if err := s.ServerStream.RecvMsg(m); err != nil {
+		return err
 	}
-	type hasCollection interface {
-		GetCollection() string
-	}
-	type hasID interface {
-		GetId() interface{ GetHex() string }
-	}
-
-	if r, ok := req.(hasDatabase); ok {
-		database = r.GetDatabase()
-	}
-	if r, ok := req.(hasCollection); ok {
-		collection = r.GetCollection()
-	}
-	if r, ok := req.(hasID); ok {
-		if id := r.GetId(); id != nil {
-			docID = id.GetHex()
-		}
-	}
-
-	return
+	return authorize(s.Context(), s.engine, s.method, m)
 }
 
-// extractAuthInfo extracts user info from context metadata.
-func extractAuthInfo(ctx context.Context) (userID, userEmail string, isAdmin bool) {
-	md, ok := metadata.FromIncomingContext(ctx)
+// authorize evaluates every check an RPC needs and returns a gRPC error
+// when any of them fails.
+func authorize(ctx context.Context, engine *Engine, fullMethod string, req interface{}) error {
+	if isPassthrough(fullMethod) {
+		return nil
+	}
+
+	checks, ok := PlanChecks(fullMethod, req)
 	if !ok {
-		return "", "", false
+		slog.Warn("Access denied: method has no rules mapping", "method", fullMethod)
+		return status.Error(codes.PermissionDenied, "access denied")
 	}
 
-	if ids := md.Get("x-user-id"); len(ids) > 0 {
-		userID = ids[0]
-	}
-	if emails := md.Get("x-user-email"); len(emails) > 0 {
-		userEmail = emails[0]
-	}
-	if admins := md.Get("x-is-admin"); len(admins) > 0 {
-		isAdmin = admins[0] == "true"
+	principal := auth.FromContext(ctx)
+	if principal != nil && principal.IsAdmin {
+		// Verified admins bypass rules, like a server-side admin SDK.
+		return nil
 	}
 
-	return
-}
-
-// extractIncomingData extracts data from the request.
-// extractIncomingData extracts data from the request.
-func extractIncomingData(req interface{}) map[string]interface{} {
-	switch r := req.(type) {
-	case *mongorpcv1.CreateDocumentRequest:
-		if r.Document != nil {
-			return documentToMap(r.Document)
+	for _, c := range checks {
+		rulesReq := &Request{
+			Database:     c.Database,
+			Collection:   c.Collection,
+			DocumentID:   c.DocumentID,
+			Operation:    c.Operation,
+			IncomingData: c.Incoming,
 		}
-	case *mongorpcv1.UpdateDocumentRequest:
-		if r.Update != nil {
-			return updateSpecToMap(r.Update)
+		ApplyPrincipal(rulesReq, principal)
+
+		allowed, err := engine.Evaluate(ctx, rulesReq)
+		if err != nil {
+			slog.Error("Rules evaluation error", "method", fullMethod, "error", err)
+			return status.Error(codes.Internal, "rules evaluation failed")
+		}
+		if !allowed {
+			slog.Warn("Access denied by rules",
+				"method", fullMethod,
+				"operation", c.Operation,
+				"database", c.Database,
+				"collection", c.Collection,
+				"user", rulesReq.UserID,
+			)
+			return status.Error(codes.PermissionDenied, "access denied")
 		}
 	}
 	return nil
+}
+
+// ApplyPrincipal copies a verified principal's identity onto a rules
+// request. A nil principal leaves the request anonymous.
+func ApplyPrincipal(req *Request, p *auth.Principal) {
+	if p == nil {
+		return
+	}
+	req.UserID = p.UserID
+	req.UserEmail = p.Email
+	req.IsAdmin = p.IsAdmin
+	req.Claims = p.Claims
 }
 
 func updateSpecToMap(spec *mongorpcv1.UpdateSpec) map[string]interface{} {
