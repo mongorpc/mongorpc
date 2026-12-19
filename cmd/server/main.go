@@ -29,7 +29,7 @@ import (
 func main() {
 	app := &cli.App{
 		Name:    "mongorpc",
-		Version: "1.0.0",
+		Version: "1.0.1",
 		Usage:   "A gRPC proxy for MongoDB",
 		Flags: []cli.Flag{
 			&cli.StringFlag{
