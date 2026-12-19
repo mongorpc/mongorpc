@@ -186,7 +186,8 @@ func (s *Server) Watch(req *mongorpcv1.WatchRequest, stream mongorpcv1.MongoRPC_
 
 	coll := s.db.Client().Database(req.Database).Collection(req.Collection)
 
-	pipeline, err := watchPipeline(req.Pipeline, bypassRules)
+	// Without a rules engine there is nothing a pipeline could get around.
+	pipeline, err := watchPipeline(req.Pipeline, bypassRules || s.rules == nil)
 	if err != nil {
 		return err
 	}
@@ -309,7 +310,9 @@ func changeStreamOptions(o *mongorpcv1.ChangeStreamOptions) (*options.ChangeStre
 		opts.SetBatchSize(o.BatchSize)
 	}
 	if o.MaxAwaitTimeMs > 0 {
-		opts.SetMaxAwaitTime(time.Duration(o.MaxAwaitTimeMs) * time.Millisecond)
+		// The stream polls with getMore; keep a floor so a tiny value
+		// cannot turn the loop into a busy poll of the server.
+		opts.SetMaxAwaitTime(max(time.Duration(o.MaxAwaitTimeMs)*time.Millisecond, minMaxAwaitTime))
 	}
 
 	starts := 0
@@ -338,6 +341,9 @@ func changeStreamOptions(o *mongorpcv1.ChangeStreamOptions) (*options.ChangeStre
 	}
 	return opts, nil
 }
+
+// minMaxAwaitTime is the shortest getMore wait a client may ask for.
+const minMaxAwaitTime = 100 * time.Millisecond
 
 // resumeToken validates a client-supplied token, which is the BSON document
 // the server sent in WatchResponse.resume_token.
