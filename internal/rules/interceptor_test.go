@@ -2,7 +2,8 @@ package rules
 
 import (
 	"context"
-	"errors"
+	"fmt"
+	"io"
 	"testing"
 
 	"google.golang.org/grpc"
@@ -51,7 +52,11 @@ func TestPlanChecks_EveryMethodMapped(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	methods := sd.(protoreflect.ServiceDescriptor).Methods()
+	service, ok := sd.(protoreflect.ServiceDescriptor)
+	if !ok {
+		t.Fatalf("mongorpc.v1.MongoRPC is a %T, not a service", sd)
+	}
+	methods := service.Methods()
 	if methods.Len() == 0 {
 		t.Fatal("no methods found")
 	}
@@ -216,9 +221,12 @@ type fakeStream struct {
 func (f *fakeStream) Context() context.Context { return f.ctx }
 func (f *fakeStream) RecvMsg(m interface{}) error {
 	if len(f.msgs) == 0 {
-		return errors.New("EOF")
+		return io.EOF
 	}
-	dst := m.(*mongorpcv1.RunQueryRequest)
+	dst, ok := m.(*mongorpcv1.RunQueryRequest)
+	if !ok {
+		return fmt.Errorf("unexpected message type %T", m)
+	}
 	dst.Query = f.msgs[0].Query
 	f.msgs = f.msgs[1:]
 	return nil
