@@ -364,7 +364,7 @@ func changeStreamOptions(o *mongorpcv1.ChangeStreamOptions) (*options.ChangeStre
 		if secs < 0 || secs > math.MaxUint32 || inc < 0 {
 			return nil, status.Error(codes.InvalidArgument, "start_at_operation_time is out of range")
 		}
-		opts.SetStartAtOperationTime(&bson.Timestamp{T: uint32(secs), I: uint32(inc)}) // skipcq: GSC-G115 -- range checked above
+		opts.SetStartAtOperationTime(&bson.Timestamp{T: uint32(secs), I: uint32(inc)})
 		starts++
 	}
 	if starts > 1 {
@@ -466,7 +466,7 @@ func changeToEvent(database, collection string, change bson.M) *mongorpcv1.Chang
 	// cluster_time carries the oplog timestamp: seconds, with the increment
 	// in nanos, so it can be passed back as start_at_operation_time.
 	if ts, ok := change["clusterTime"].(bson.Timestamp); ok && ts.I <= math.MaxInt32 {
-		event.ClusterTime = &timestamppb.Timestamp{Seconds: int64(ts.T), Nanos: int32(ts.I)} // skipcq: GSC-G115 -- ts.I <= MaxInt32 checked above
+		event.ClusterTime = &timestamppb.Timestamp{Seconds: int64(ts.T), Nanos: int32(ts.I)}
 	}
 
 	return event

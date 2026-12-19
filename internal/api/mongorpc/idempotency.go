@@ -65,7 +65,7 @@ func ttlSeconds(ttl time.Duration) int32 {
 	case secs > math.MaxInt32:
 		return math.MaxInt32
 	}
-	return int32(secs) // skipcq: GSC-G115 -- clamped to int32 range above
+	return int32(secs)
 }
 
 // idempotencyRecord is what is stored per key. The response is stored
