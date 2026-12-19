@@ -312,7 +312,8 @@ func TestValueToBSON_GeoPoint(t *testing.T) {
 	if !ok || m["type"] != "Point" {
 		t.Fatalf("want a GeoJSON point, got %#v", b)
 	}
-	if c := m["coordinates"].(bson.A); c[0] != 4.9 || c[1] != 52.37 {
+	c, ok := m["coordinates"].(bson.A)
+	if !ok || len(c) != 2 || c[0] != 4.9 || c[1] != 52.37 {
 		t.Fatalf("want [lng, lat], got %v", c)
 	}
 }

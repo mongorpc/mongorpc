@@ -500,7 +500,11 @@ func bsonToValue(v interface{}) (*mongorpcv1.Value, error) {
 		return &mongorpcv1.Value{ValueType: &mongorpcv1.Value_TimestampValue{TimestampValue: timestamppb.New(val)}}, nil
 	case bson.Timestamp:
 		// Internal oplog timestamp: seconds, with the increment in nanos.
-		return &mongorpcv1.Value{ValueType: &mongorpcv1.Value_TimestampValue{TimestampValue: &timestamppb.Timestamp{Seconds: int64(val.T), Nanos: int32(min(val.I, 999_999_999))}}}, nil
+		ts := &timestamppb.Timestamp{Seconds: int64(val.T)}
+		if val.I <= 999_999_999 {
+			ts.Nanos = int32(val.I)
+		}
+		return &mongorpcv1.Value{ValueType: &mongorpcv1.Value_TimestampValue{TimestampValue: ts}}, nil
 	case bson.Decimal128:
 		return &mongorpcv1.Value{ValueType: &mongorpcv1.Value_Decimal128Value{Decimal128Value: &mongorpcv1.Decimal128{Value: val.String()}}}, nil
 	case bson.Binary:
