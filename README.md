@@ -4,7 +4,7 @@
 
 A high-performance gRPC proxy for MongoDB, enabling seamless database access from any platform.
 
-[![Go Version](https://img.shields.io/badge/go-1.22+-00ADD8?style=flat&logo=go)](https://golang.org)
+[![Go Version](https://img.shields.io/badge/go-1.24+-00ADD8?style=flat&logo=go)](https://golang.org)
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 
 ## Features
@@ -14,13 +14,16 @@ A high-performance gRPC proxy for MongoDB, enabling seamless database access fro
 - ✅ **Aggregation Pipelines** - Full MongoDB aggregation framework support
 - ✅ **Transactions** - ACID transaction support
 - ✅ **Change Streams** - Real-time data change notifications
-- ✅ **Modern Go** - Built with Go 1.22+, mongo-driver v2, and structured logging
+- ✅ **API-Key Authentication** - Enabled with `--api-keys`
+- 🚧 **Security Rules (preview)** - Per-collection access rules written in CEL. Not yet enforced on streaming RPCs or every write RPC, so do not rely on them alone to protect data
+- ✅ **Observability** - OpenTelemetry tracing, Prometheus metrics, health checks and rate limiting
+- ✅ **Modern Go** - Built with Go 1.24+, mongo-driver v2, and structured logging
 
 ## Quick Start
 
 ### Prerequisites
 
-- Go 1.22+
+- Go 1.24+
 - MongoDB 6.0+
 - [buf](https://buf.build) (for proto generation)
 
@@ -71,32 +74,35 @@ Or build locally with `docker build -t mongorpc .`.
 
 ## Client Libraries
 
-- **Web/JavaScript**: [mongorpc-js](https://github.com/mongorpc/mongorpc-js)
-- **Dart/Flutter**: [mongorpc-dart](https://github.com/mongorpc/mongorpc-dart)
+All SDKs are at v1.0.0 and target the `mongorpc.v1` API.
+
+- **TypeScript/JavaScript**: [mongorpc-js](https://github.com/mongorpc/mongorpc-js) (`@mongorpc/client`)
+- **Go**: [mongorpc-go](https://github.com/mongorpc/mongorpc-go)
+- **Dart/Flutter**: [mongorpc-dart](https://github.com/mongorpc/mongorpc-dart) (`mongorpc_dart`)
+- **Swift**: [mongorpc-swift](https://github.com/mongorpc/mongorpc-swift)
+
+Runnable examples for every SDK live in [mongorpc/examples](https://github.com/mongorpc/examples).
 
 ### JavaScript Example
 
 ```typescript
-const client = new MongoRPC("http://localhost:50051");
+import { MongoRPCClient } from '@mongorpc/client';
 
-const document = await client
-  .database("sample_mflix")
-  .collection("movies")
-  .document("573a13b0f29313caabd35231")
-  .get();
+const client = new MongoRPCClient({ address: 'localhost:50051' });
+const movies = client.db('sample_mflix').collection('movies');
+
+const movie = await movies.findById('573a13b0f29313caabd35231');
 ```
 
 ### Dart Example
 
 ```dart
-var client = await mongorpc("localhost", port: 50051);
-var collection = client.database("sample_mflix").collection("movies");
+import 'package:mongorpc_dart/mongorpc_dart.dart';
 
-var documents = await collection
-    .documents()
-    .limit(10)
-    .sort(by: "title")
-    .get();
+final client = MongoRPC('localhost:50051');
+final movies = client.database('sample_mflix').collection('movies');
+
+final results = await movies.find({'year': {'\$gte': 2000}});
 ```
 
 ## Project Structure
