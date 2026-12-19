@@ -42,7 +42,7 @@ returns, with `existing` set to that document:
 - `ListDocuments` and `RunQuery` return only the documents the caller may read. A `limit` applies before this filtering, so a page can hold fewer documents than asked.
 - `BatchGetDocuments` reports unreadable documents as missing.
 - `GetDocument` of an unreadable document returns `PermissionDenied`.
-- `Watch` drops changes to documents the caller may not read (see [watch.md](watch.md)).
+- `Watch` drops changes to documents the caller may not read, checking deletes against the deleted document (see [watch.md](watch.md#deletes)).
 
 `CountDocuments`, `Distinct`, `Aggregate` and the `FindOneAnd*` RPCs have no
 single document to check, so a read rule that uses `existing` denies them with

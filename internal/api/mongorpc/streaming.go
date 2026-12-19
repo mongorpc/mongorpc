@@ -187,12 +187,13 @@ func (s *Server) Watch(req *mongorpcv1.WatchRequest, stream mongorpcv1.MongoRPC_
 	ctx := stream.Context()
 	principal := auth.FromContext(ctx)
 	bypassRules := s.isAdmin(ctx)
+	ruled := s.rules != nil && !bypassRules
 	slog.Debug("Watch", "database", req.Database, "collection", req.Collection)
 
 	coll := s.db.Client().Database(req.Database).Collection(req.Collection)
 
 	// Without a rules engine there is nothing a pipeline could get around.
-	pipeline, err := watchPipeline(req.Pipeline, bypassRules || s.rules == nil)
+	pipeline, err := watchPipeline(req.Pipeline, !ruled)
 	if err != nil {
 		return err
 	}
@@ -201,8 +202,21 @@ func (s *Server) Watch(req *mongorpcv1.WatchRequest, stream mongorpcv1.MongoRPC_
 	if err != nil {
 		return err
 	}
+	clientPreImages := wantsPreImages(req.Options)
+	if ruled {
+		// Read rules need the deleted document to decide who sees a delete.
+		s.ensurePreImages(ctx, req.Database, req.Collection)
+		if !clientPreImages {
+			opts.SetFullDocumentBeforeChange(options.WhenAvailable)
+		}
+	}
 
 	changeStream, err := coll.Watch(ctx, pipeline, opts)
+	if err != nil && ruled && !clientPreImages && isUnknownFieldError(err) {
+		// MongoDB before 6.0 has no pre-images; watch without them.
+		opts.SetFullDocumentBeforeChange(options.Off)
+		changeStream, err = coll.Watch(ctx, pipeline, opts)
+	}
 	if err != nil {
 		return changeStreamError("failed to start change stream", err)
 	}
@@ -210,6 +224,8 @@ func (s *Server) Watch(req *mongorpcv1.WatchRequest, stream mongorpcv1.MongoRPC_
 		// The stream is done either way; a close error has nobody to report to.
 		_ = changeStream.Close(context.WithoutCancel(ctx))
 	}()
+
+	seen := newSeenIDs(maxSeenIDs)
 
 	heartbeat := s.watchHeartbeatInterval()
 	lastSent := time.Now()
@@ -255,7 +271,7 @@ func (s *Server) Watch(req *mongorpcv1.WatchRequest, stream mongorpcv1.MongoRPC_
 			return status.Errorf(codes.Internal, "failed to decode change: %v", err)
 		}
 
-		if s.rules != nil && !bypassRules && !s.changeAllowed(ctx, req, principal, change) {
+		if ruled && !s.changeAllowed(ctx, req, principal, change, seen) {
 			// Dropped by rules; keep the client's resume point moving anyway.
 			if time.Since(lastSent) >= heartbeat {
 				if err := sendToken(); err != nil {
@@ -263,6 +279,12 @@ func (s *Server) Watch(req *mongorpcv1.WatchRequest, stream mongorpcv1.MongoRPC_
 				}
 			}
 			continue
+		}
+
+		if !clientPreImages || (ruled && !s.preImageReadable(ctx, req, principal, change)) {
+			// Pre-images go only to clients that asked, and only when the
+			// caller may read them: the document may have changed hands.
+			delete(change, "fullDocumentBeforeChange")
 		}
 
 		resp := &mongorpcv1.WatchResponse{
@@ -326,15 +348,23 @@ func isMatchStage(stage *mongorpcv1.PipelineStage) bool {
 	return false
 }
 
-// changeStreamOptions builds driver options from the request. fullDocument is
-// always updateLookup so rules can see the document behind every update.
 // maxTimestampNanos is the largest nanos a google.protobuf.Timestamp allows.
 const maxTimestampNanos = 999_999_999
 
+// changeStreamOptions builds driver options from the request. fullDocument is
+// always updateLookup so rules can see the document behind every update.
+// fullDocumentBeforeChange follows the client's choice; Watch also asks for
+// pre-images when rules apply.
 func changeStreamOptions(o *mongorpcv1.ChangeStreamOptions) (*options.ChangeStreamOptionsBuilder, error) {
 	opts := options.ChangeStream().SetFullDocument(options.UpdateLookup)
 	if o == nil {
 		return opts, nil
+	}
+	switch o.FullDocumentBeforeChange {
+	case mongorpcv1.FullDocumentBeforeChange_WHEN_AVAILABLE_BEFORE:
+		opts.SetFullDocumentBeforeChange(options.WhenAvailable)
+	case mongorpcv1.FullDocumentBeforeChange_REQUIRED_BEFORE:
+		opts.SetFullDocumentBeforeChange(options.Required)
 	}
 	if o.BatchSize > 0 {
 		opts.SetBatchSize(o.BatchSize)
@@ -412,25 +442,124 @@ func changeStreamError(msg string, err error) error {
 }
 
 // changeAllowed evaluates the collection's read rule against a change event.
-func (s *Server) changeAllowed(ctx context.Context, req *mongorpcv1.WatchRequest, principal *auth.Principal, change bson.M) bool {
+//
+// Inserts, updates and replaces are checked against fullDocument. A delete
+// has no fullDocument, so it is checked against the deleted document's
+// pre-image when MongoDB recorded one (the collection has
+// changeStreamPreAndPostImages enabled). Without a pre-image, a delete is
+// allowed when this stream already sent the caller a change to that
+// document, and otherwise checked against a document holding only its _id,
+// which passes only rules that read no other field.
+func (s *Server) changeAllowed(ctx context.Context, req *mongorpcv1.WatchRequest, principal *auth.Principal, change bson.M, seen *seenIDs) bool {
+	key := documentKeyString(change)
+
+	if opType, _ := change["operationType"].(string); opType == "delete" {
+		if pre, ok := change["fullDocumentBeforeChange"].(bson.M); ok {
+			return s.ruleAllowsRead(ctx, req.Database, req.Collection, principal, pre)
+		}
+		if key != "" && seen.has(key) {
+			return true
+		}
+		resource := map[string]interface{}{}
+		if docKey, ok := change["documentKey"].(bson.M); ok {
+			if id, ok := docKey["_id"]; ok {
+				resource["_id"] = id
+			}
+		}
+		return s.ruleAllowsRead(ctx, req.Database, req.Collection, principal, resource)
+	}
+
 	var resource map[string]interface{}
 	if fullDoc, ok := change["fullDocument"].(bson.M); ok {
 		resource = fullDoc
 	}
-
-	// Deletes carry no fullDocument; rules see only the document id.
-	if opType, _ := change["operationType"].(string); opType == "delete" {
-		if docKey, ok := change["documentKey"].(bson.M); ok {
-			if id, ok := docKey["_id"].(bson.ObjectID); ok {
-				if resource == nil {
-					resource = make(map[string]interface{})
-				}
-				resource["_id"] = id.Hex()
-			}
-		}
+	allowed := s.ruleAllowsRead(ctx, req.Database, req.Collection, principal, resource)
+	if allowed && key != "" {
+		seen.add(key)
 	}
+	return allowed
+}
 
-	return s.ruleAllowsRead(ctx, req.Database, req.Collection, principal, resource)
+// preImageReadable reports whether the caller may read the event's
+// pre-image, if it has one.
+func (s *Server) preImageReadable(ctx context.Context, req *mongorpcv1.WatchRequest, principal *auth.Principal, change bson.M) bool {
+	pre, ok := change["fullDocumentBeforeChange"].(bson.M)
+	if !ok {
+		return true
+	}
+	return s.ruleAllowsRead(ctx, req.Database, req.Collection, principal, pre)
+}
+
+// wantsPreImages reports whether the client asked for pre-images.
+func wantsPreImages(o *mongorpcv1.ChangeStreamOptions) bool {
+	switch o.GetFullDocumentBeforeChange() {
+	case mongorpcv1.FullDocumentBeforeChange_WHEN_AVAILABLE_BEFORE, mongorpcv1.FullDocumentBeforeChange_REQUIRED_BEFORE:
+		return true
+	}
+	return false
+}
+
+// isUnknownFieldError reports whether MongoDB rejected a change stream
+// option it does not know (fullDocumentBeforeChange before 6.0).
+func isUnknownFieldError(err error) bool {
+	var se mongo.ServerError
+	return errors.As(err, &se) && se.HasErrorCode(40415) // IDLUnknownField
+}
+
+// documentKeyString returns the changed document's _id as a string, or ""
+// when the event has none.
+func documentKeyString(change bson.M) string {
+	docKey, ok := change["documentKey"].(bson.M)
+	if !ok {
+		return ""
+	}
+	switch id := docKey["_id"].(type) {
+	case nil:
+		return ""
+	case bson.ObjectID:
+		return "oid:" + id.Hex()
+	case string:
+		return "str:" + id
+	default:
+		b, err := bson.Marshal(bson.M{"_id": id})
+		if err != nil {
+			return ""
+		}
+		return "bson:" + string(b)
+	}
+}
+
+// maxSeenIDs bounds how many document ids one Watch stream remembers.
+const maxSeenIDs = 10_000
+
+// seenIDs remembers, per stream, the documents whose changes were sent to
+// the caller, so a later delete of one of them reaches the caller even
+// without a pre-image. When full it forgets the oldest id.
+type seenIDs struct {
+	limit int
+	ids   map[string]struct{}
+	order []string
+}
+
+func newSeenIDs(limit int) *seenIDs {
+	return &seenIDs{limit: limit, ids: make(map[string]struct{})}
+}
+
+func (s *seenIDs) has(id string) bool {
+	_, ok := s.ids[id]
+	return ok
+}
+
+func (s *seenIDs) add(id string) {
+	if s.has(id) {
+		return
+	}
+	if len(s.order) >= s.limit {
+		delete(s.ids, s.order[0])
+		s.order = s.order[1:]
+	}
+	s.ids[id] = struct{}{}
+	s.order = append(s.order, id)
 }
 
 // changeToEvent converts a decoded change stream document to a ChangeEvent.
@@ -458,6 +587,10 @@ func changeToEvent(database, collection string, change bson.M) *mongorpcv1.Chang
 	if fullDoc, ok := change["fullDocument"].(bson.M); ok {
 		doc, _ := bsonToDocument(fullDoc)
 		event.FullDocument = doc
+	}
+	if pre, ok := change["fullDocumentBeforeChange"].(bson.M); ok {
+		doc, _ := bsonToDocument(pre)
+		event.FullDocumentBeforeChange = doc
 	}
 
 	if docKey, ok := change["documentKey"].(bson.M); ok {
