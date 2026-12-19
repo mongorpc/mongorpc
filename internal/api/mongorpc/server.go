@@ -3,6 +3,7 @@ package mongorpc
 
 import (
 	"context"
+	"crypto/subtle"
 	"fmt"
 	"log/slog"
 
@@ -14,6 +15,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	mongorpcv1 "github.com/mongorpc/mongorpc/gen/mongorpc/v1"
+	"github.com/mongorpc/mongorpc/internal/auth"
 	"github.com/mongorpc/mongorpc/internal/repository/mongodb"
 	"github.com/mongorpc/mongorpc/internal/rules"
 )
@@ -37,8 +39,14 @@ func NewServer(db *mongodb.Client, rules *rules.Engine, adminKey, adminSecret st
 	}
 }
 
-// isAdmin checks if the request has valid admin credentials.
+// isAdmin reports whether the caller is a verified admin: either the
+// authentication interceptor attached an admin principal, or the request
+// carries the configured admin key and secret.
 func (s *Server) isAdmin(ctx context.Context) bool {
+	if p := auth.FromContext(ctx); p != nil && p.IsAdmin {
+		return true
+	}
+
 	if s.adminKey == "" || s.adminSecret == "" {
 		return false // Admin not configured
 	}
@@ -55,7 +63,9 @@ func (s *Server) isAdmin(ctx context.Context) bool {
 		return false
 	}
 
-	return keys[0] == s.adminKey && secrets[0] == s.adminSecret
+	keyOK := subtle.ConstantTimeCompare([]byte(keys[0]), []byte(s.adminKey)) == 1
+	secretOK := subtle.ConstantTimeCompare([]byte(secrets[0]), []byte(s.adminSecret)) == 1
+	return keyOK && secretOK
 }
 
 // GetDocument retrieves a single document by ID.

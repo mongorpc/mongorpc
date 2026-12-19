@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
@@ -37,7 +38,7 @@ import (
 func main() {
 	app := &cli.App{
 		Name:    "mongorpc",
-		Version: "1.0.0",
+		Version: "1.0.1",
 		Usage:   "An RPC API for MongoDB over gRPC, gRPC-Web and Connect",
 		Flags: []cli.Flag{
 			&cli.StringFlag{
@@ -83,6 +84,33 @@ func main() {
 				Name:    "api-keys",
 				Usage:   "Valid API keys for authentication",
 				EnvVars: []string{"API_KEYS"},
+			},
+			&cli.StringFlag{
+				Name:    "jwt-secret",
+				Usage:   "HMAC secret for verifying bearer JWTs (HS256/384/512)",
+				EnvVars: []string{"MONGORPC_JWT_SECRET", "JWT_SECRET"},
+			},
+			&cli.StringFlag{
+				Name:    "jwt-issuer",
+				Usage:   "Required JWT issuer (iss claim), if set",
+				EnvVars: []string{"MONGORPC_JWT_ISSUER"},
+			},
+			&cli.StringFlag{
+				Name:    "jwt-audience",
+				Usage:   "Required JWT audience (aud claim), if set",
+				EnvVars: []string{"MONGORPC_JWT_AUDIENCE"},
+			},
+			&cli.IntFlag{
+				Name:    "circuit-breaker-threshold",
+				Usage:   "Consecutive backend failures before the circuit opens (0 disables)",
+				EnvVars: []string{"CIRCUIT_BREAKER_THRESHOLD"},
+				Value:   5,
+			},
+			&cli.DurationFlag{
+				Name:    "circuit-breaker-timeout",
+				Usage:   "How long the circuit stays open before a trial request",
+				EnvVars: []string{"CIRCUIT_BREAKER_TIMEOUT"},
+				Value:   30 * time.Second,
 			},
 			&cli.BoolFlag{
 				Name:    "debug",
@@ -180,16 +208,28 @@ func run(c *cli.Context) error {
 	unaryChain = append(unaryChain, middleware.RateLimitInterceptor(rateLimiter))
 	streamChain = append(streamChain, middleware.StreamRateLimitInterceptor(rateLimiter))
 
-	// Add authentication if API keys provided
+	// Add authentication. It always runs so that admin credentials and JWTs
+	// are verified and the caller's identity is set from them, never from
+	// client-supplied headers. Anonymous callers are only let through when
+	// neither API keys nor a JWT secret are configured.
 	apiKeys := c.StringSlice("api-keys")
-	if len(apiKeys) > 0 {
-		authConfig := &middleware.AuthConfig{
-			APIKeys:     apiKeys,
-			SkipMethods: []string{}, // Add methods to skip auth
-		}
-		unaryChain = append(unaryChain, middleware.AuthInterceptor(authConfig))
-		streamChain = append(streamChain, middleware.StreamAuthInterceptor(authConfig))
-		slog.Info("Authentication enabled", "num_keys", len(apiKeys))
+	jwtSecret := c.String("jwt-secret")
+	authConfig := &middleware.AuthConfig{
+		APIKeys:        apiKeys,
+		JWTSecret:      jwtSecret,
+		JWTIssuer:      c.String("jwt-issuer"),
+		JWTAudience:    c.String("jwt-audience"),
+		AdminKey:       c.String("admin-key"),
+		AdminSecret:    c.String("admin-secret"),
+		AllowAnonymous: len(apiKeys) == 0 && jwtSecret == "",
+		SkipMethods:    []string{}, // Add methods to skip auth
+	}
+	unaryChain = append(unaryChain, middleware.AuthInterceptor(authConfig))
+	streamChain = append(streamChain, middleware.StreamAuthInterceptor(authConfig))
+	if authConfig.AllowAnonymous {
+		slog.Warn("No API keys or JWT secret configured: unauthenticated requests are allowed")
+	} else {
+		slog.Info("Authentication enabled", "num_keys", len(apiKeys), "jwt", jwtSecret != "")
 	}
 
 	// Add validation
@@ -215,10 +255,25 @@ func run(c *cli.Context) error {
 	}
 
 	if err != nil {
-		slog.Warn("Failed to create rules engine", "error", err)
-	} else {
-		unaryChain = append(unaryChain, rules.RulesInterceptor(rulesEngine))
-		streamChain = append(streamChain, rules.StreamRulesInterceptor(rulesEngine))
+		// Never serve without rules enforcement.
+		return fmt.Errorf("failed to create rules engine: %w", err)
+	}
+	unaryChain = append(unaryChain, rules.RulesInterceptor(rulesEngine))
+	streamChain = append(streamChain, rules.StreamRulesInterceptor(rulesEngine))
+
+	// Add circuit breaker closest to the handlers so it only counts backend
+	// failures, not rejected requests.
+	if threshold := c.Int("circuit-breaker-threshold"); threshold > 0 {
+		breaker := middleware.NewCircuitBreaker(middleware.CircuitBreakerConfig{
+			FailureThreshold: threshold,
+			Timeout:          c.Duration("circuit-breaker-timeout"),
+			OnStateChange: func(from, to middleware.CircuitState) {
+				slog.Warn("Circuit breaker state changed", "from", from.String(), "to", to.String())
+			},
+		})
+		unaryChain = append(unaryChain, middleware.CircuitBreakerInterceptor(breaker))
+		streamChain = append(streamChain, middleware.StreamCircuitBreakerInterceptor(breaker))
+		slog.Info("Circuit breaker enabled", "threshold", threshold)
 	}
 
 	// Register services on a connect-go server. The gRPC-generated stubs are
@@ -257,13 +312,19 @@ func run(c *cli.Context) error {
 	// Start metrics server
 	metricsAddr := c.String("metrics-address")
 	go func() {
-		http.Handle("/metrics", promhttp.Handler())
-		http.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
+		mux := http.NewServeMux()
+		mux.Handle("/metrics", promhttp.Handler())
+		mux.HandleFunc("/health", func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusOK)
-			w.Write([]byte("OK"))
+			_, _ = w.Write([]byte("OK"))
 		})
+		metricsServer := &http.Server{
+			Addr:              metricsAddr,
+			Handler:           mux,
+			ReadHeaderTimeout: 10 * time.Second,
+		}
 		slog.Info("Metrics server starting", "address", metricsAddr)
-		if err := http.ListenAndServe(metricsAddr, nil); err != nil {
+		if err := metricsServer.ListenAndServe(); err != nil {
 			slog.Error("Metrics server error", "error", err)
 		}
 	}()

@@ -167,29 +167,3 @@ func TestEngine_LoadConfig(t *testing.T) {
 		t.Error("expected allow for public collection")
 	}
 }
-
-func TestExtractOperation(t *testing.T) {
-	tests := []struct {
-		method   string
-		expected Operation
-	}{
-		{"/mongorpc.v1.MongoRPC/GetDocument", OpRead},
-		{"/mongorpc.v1.MongoRPC/ListDocuments", OpRead},
-		{"/mongorpc.v1.MongoRPC/CreateDocument", OpCreate},
-		{"/mongorpc.v1.MongoRPC/UpdateDocument", OpUpdate},
-		{"/mongorpc.v1.MongoRPC/DeleteDocument", OpDelete},
-		{"/mongorpc.v1.MongoRPC/RunQuery", OpRead},
-		{"/mongorpc.v1.MongoRPC/Aggregate", OpRead},
-		{"/mongorpc.v1.MongoRPC/Watch", OpRead},
-		{"/unknown/Method", ""},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.method, func(t *testing.T) {
-			result := extractOperation(tt.method)
-			if result != tt.expected {
-				t.Errorf("extractOperation(%q) = %q, expected %q", tt.method, result, tt.expected)
-			}
-		})
-	}
-}

@@ -9,6 +9,29 @@ All notable changes to this project will be documented in this file.
 - `--cors-origins` / `CORS_ORIGINS` to allow browser calls from other origins.
 - Standard `grpc.health.v1.Health` service and gRPC reflection v1 (v1alpha kept).
 
+### Security
+- **Identity comes only from verified credentials.** The rules engine no longer reads `x-user-id`, `x-user-email` or `x-is-admin` from client metadata. `auth.*` in rules is filled from a verified JWT (`sub`, `email`, signed `admin` claim, all other claims under `auth.claims`) or from the admin key/secret. An API key authenticates a service and carries no user identity or admin rights.
+- **JWT verification.** Bearer tokens are now verified (HS256/384/512, `exp` required, optional issuer and audience) using `--jwt-secret`, `--jwt-issuer` and `--jwt-audience`. Previously any non-empty token was accepted.
+- **Deny by default.** Every MongoRPC method has an explicit rules mapping and anything unmapped is denied. `CountDocuments`, `Distinct`, `BulkWrite` (per operation), `FindOneAnd*` (read plus write), `InsertMany` (per document) and the collection, index and database management RPCs are now checked. Requests without a database are no longer skipped.
+- **Streaming RPCs are enforced.** `RunQuery`, `Aggregate`, `BatchGetDocuments`, `Watch` and `WatchDatabase` are checked before the handler runs. Aggregations also need read access to `$lookup`, `$graphLookup` and `$unionWith` collections, and `$out`, `$merge` and raw stages need admin.
+- Admin key comparison is constant-time, and the server refuses to start if the rules engine cannot be created.
+
+### Added (security)
+- Circuit breaker is wired into the server (`--circuit-breaker-threshold`, default 5, 0 disables; `--circuit-breaker-timeout`, default 30s).
+
+### Breaking
+- Clients that sent `x-user-id` or `x-is-admin` headers alongside an API key must switch to signed JWTs, or admin key/secret, for identity.
+- Collection, index and database management RPCs, `WatchDatabase`, and aggregations with `$out`, `$merge` or raw stages need a verified admin or an explicit `admin` rule.
+
+## [1.0.1] - 2026-12-19
+
+### Security
+- Updated Go dependencies (grpc, otel, mongo-driver, x/net, x/crypto and others) to clear Dependabot alerts; Go 1.26 is now required.
+
+### Added
+- Official container image `ghcr.io/mongorpc/mongorpc` for linux/amd64 and linux/arm64, with SBOM and build provenance.
+- CI for tests, vet and Docker build on every pull request.
+
 ## [1.0.0] - 2026-01-05
 
 ### Added

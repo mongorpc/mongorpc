@@ -10,6 +10,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	mongorpcv1 "github.com/mongorpc/mongorpc/gen/mongorpc/v1"
+	"github.com/mongorpc/mongorpc/internal/auth"
 	"github.com/mongorpc/mongorpc/internal/rules"
 )
 
@@ -164,6 +165,8 @@ func (s *Server) Watch(req *mongorpcv1.WatchRequest, stream mongorpcv1.MongoRPC_
 	}
 
 	ctx := stream.Context()
+	principal := auth.FromContext(ctx)
+	bypassRules := s.isAdmin(ctx)
 	slog.Debug("Watch", "database", req.Database, "collection", req.Collection)
 
 	// Get collection
@@ -244,8 +247,9 @@ func (s *Server) Watch(req *mongorpcv1.WatchRequest, stream mongorpcv1.MongoRPC_
 			Collection:   req.Collection,
 			ExistingData: resource,
 		}
+		rules.ApplyPrincipal(ruleReq, principal)
 
-		if s.rules != nil {
+		if s.rules != nil && !bypassRules {
 			allowed, err := s.rules.Evaluate(ctx, ruleReq)
 			if err != nil {
 				slog.Error("Rule evaluation error", "error", err)
