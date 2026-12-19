@@ -121,6 +121,10 @@ func idempotencyID(ctx context.Context, method, key string) string {
 	caller := "anonymous"
 	if p := auth.FromContext(ctx); p != nil {
 		caller = string(p.Method) + ":" + p.UserID
+		if p.Issuer != "" {
+			// Subjects are only unique per issuer.
+			caller = string(p.Method) + ":" + p.Issuer + "\x00" + p.UserID
+		}
 	}
 	sum := sha256.Sum256([]byte(caller + "\x00" + method + "\x00" + key))
 	return hex.EncodeToString(sum[:])

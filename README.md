@@ -19,7 +19,7 @@
 - ✅ **Offline sync** - The JavaScript SDK caches data, queues writes while offline and replays them safely
 - ✅ **Idempotent writes** - Writes carry an optional `idempotency_key`, so retries never apply twice ([docs/idempotency.md](docs/idempotency.md))
 - ✅ **Security Rules** - Per-collection access rules written in CEL, enforced on every RPC; read rules are checked per document ([docs/rules.md](docs/rules.md))
-- ✅ **MCP server for AI agents** - Built-in, stateless [Model Context Protocol](docs/mcp.md) endpoint (`--mcp`), gated by the same auth and rules
+- ✅ **MCP server for AI agents** - Built-in, stateless [Model Context Protocol](docs/mcp.md) endpoint (`--mcp`), gated by the same auth and rules, with OAuth 2.1 discovery so clients can sign users in through your identity provider
 - ✅ **Resumable subscriptions** - `Watch` streams carry resume tokens and heartbeats, so clients reconnect without missing changes ([docs/watch.md](docs/watch.md))
 - ✅ **Observability** - OpenTelemetry tracing, Prometheus metrics, health checks and rate limiting
 - ✅ **Modern Go** - Built with Go 1.26+, mongo-driver v2, and structured logging
@@ -92,8 +92,10 @@ Or build locally with `docker build -t mongorpc .`.
 | `--mcp` | `MONGORPC_MCP` | `false` | Serve an MCP endpoint for AI agents at `/mcp` (see [docs/mcp.md](docs/mcp.md)) |
 | `--mcp-allow-writes` | `MONGORPC_MCP_ALLOW_WRITES` | `false` | Also expose the MCP insert, update and delete tools |
 | `--mcp-max-results` | `MONGORPC_MCP_MAX_RESULTS` | `100` | Most documents an MCP `find` or `aggregate` returns |
+| `--oauth-issuer` | `MONGORPC_OAUTH_ISSUER` | (none) | Accept access tokens from this OAuth authorization server and advertise it to MCP clients (see [docs/mcp.md](docs/mcp.md#oauth)) |
+| `--oauth-resource` | `MONGORPC_OAUTH_RESOURCE` | (none) | Public URL of the MCP endpoint. It is the audience tokens must carry, unless `--oauth-audience` names another |
 
-With neither `--jwt-secret` nor `--api-keys`, the server accepts anonymous calls and logs a warning. Set at least one in production.
+With none of `--jwt-secret`, `--api-keys` or `--oauth-issuer`, the server accepts anonymous calls and logs a warning. Set at least one in production.
 
 ### Protocols
 
@@ -165,6 +167,7 @@ mongorpc/
 │   ├── api/mongorpc/    # gRPC service implementations
 │   ├── config/          # Configuration management
 │   ├── mcpserver/       # MCP endpoint for AI agents
+│   ├── oauth/           # OAuth resource server (JWKS tokens, RFC 9728 metadata)
 │   └── repository/      # Data access layer
 │       └── mongodb/     # MongoDB client
 ├── proto/               # Protocol buffer definitions

@@ -17,7 +17,7 @@ import (
 	"github.com/mongorpc/mongorpc/internal/auth"
 )
 
-func newEngine(t *testing.T, rules ...RuleConfig) *Engine {
+func newTestEngine(t *testing.T, rules ...RuleConfig) *Engine {
 	t.Helper()
 	e, err := NewEngine()
 	if err != nil {
@@ -73,7 +73,7 @@ func TestPlanChecks_EveryMethodMapped(t *testing.T) {
 }
 
 func TestRulesInterceptor_DeniesUnmappedMethods(t *testing.T) {
-	e := newEngine(t, RuleConfig{Path: "*/*", Operation: "read", Allow: "true"})
+	e := newTestEngine(t, RuleConfig{Path: "*/*", Operation: "read", Allow: "true"})
 
 	// Unknown method on the service.
 	wantCode(t, callUnary(t, e, context.Background(), svc+"Unknown", &mongorpcv1.GetDocumentRequest{Database: "d", Collection: "c"}), codes.PermissionDenied)
@@ -82,7 +82,7 @@ func TestRulesInterceptor_DeniesUnmappedMethods(t *testing.T) {
 	// A request type sent on a method it does not belong to.
 	wantCode(t, callUnary(t, e, context.Background(), svc+"DropDatabase", &mongorpcv1.GetDocumentRequest{Database: "d", Collection: "c"}), codes.PermissionDenied)
 	// Missing database no longer skips the check.
-	wantCode(t, callUnary(t, newEngine(t), context.Background(), svc+"ListDocuments", &mongorpcv1.ListDocumentsRequest{}), codes.PermissionDenied)
+	wantCode(t, callUnary(t, newTestEngine(t), context.Background(), svc+"ListDocuments", &mongorpcv1.ListDocumentsRequest{}), codes.PermissionDenied)
 	// Infrastructure services pass through.
 	if err := callUnary(t, e, context.Background(), "/grpc.health.v1.Health/Check", nil); err != nil {
 		t.Fatalf("health check: %v", err)
@@ -90,7 +90,7 @@ func TestRulesInterceptor_DeniesUnmappedMethods(t *testing.T) {
 }
 
 func TestRulesInterceptor_IgnoresSpoofedIdentityHeaders(t *testing.T) {
-	e := newEngine(t,
+	e := newTestEngine(t,
 		RuleConfig{Path: "*/*", Operation: "delete", Allow: `auth.isAdmin == true || auth.userId == "alice"`},
 	)
 	ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs(
@@ -109,7 +109,7 @@ func TestRulesInterceptor_IgnoresSpoofedIdentityHeaders(t *testing.T) {
 }
 
 func TestRulesInterceptor_VerifiedAdminBypassesRules(t *testing.T) {
-	e := newEngine(t) // deny everything
+	e := newTestEngine(t) // deny everything
 	ctx := auth.WithPrincipal(context.Background(), &auth.Principal{Method: auth.MethodAdminKey, IsAdmin: true})
 	if err := callUnary(t, e, ctx, svc+"DropCollection", &mongorpcv1.DropCollectionRequest{Database: "d", Collection: "c"}); err != nil {
 		t.Fatalf("admin: %v", err)
@@ -120,7 +120,7 @@ func TestRulesInterceptor_VerifiedAdminBypassesRules(t *testing.T) {
 }
 
 func TestRulesInterceptor_PassesClaimsAndDocumentID(t *testing.T) {
-	e := newEngine(t, RuleConfig{
+	e := newTestEngine(t, RuleConfig{
 		Path: "d/c", Operation: "read",
 		Allow: `request.documentId == "doc1" && auth.claims.tenant == "acme" && auth.email == "a@acme.io"`,
 	})
@@ -137,7 +137,7 @@ func TestRulesInterceptor_PassesClaimsAndDocumentID(t *testing.T) {
 // RPCs that used to fall through extractOperation unchecked.
 func TestRulesInterceptor_PreviouslyUncheckedRPCs(t *testing.T) {
 	// Only create is allowed.
-	e := newEngine(t, RuleConfig{Path: "*/*", Operation: "create", Allow: "true"})
+	e := newTestEngine(t, RuleConfig{Path: "*/*", Operation: "create", Allow: "true"})
 	ctx := context.Background()
 
 	denied := map[string]interface{}{
@@ -178,7 +178,7 @@ func TestRulesInterceptor_PreviouslyUncheckedRPCs(t *testing.T) {
 }
 
 func TestRulesInterceptor_InsertManyChecksEveryDocument(t *testing.T) {
-	e := newEngine(t, RuleConfig{Path: "d/c", Operation: "create", Allow: `incoming.owner == auth.userId`})
+	e := newTestEngine(t, RuleConfig{Path: "d/c", Operation: "create", Allow: `incoming.owner == auth.userId`})
 	ctx := auth.WithPrincipal(context.Background(), &auth.Principal{Method: auth.MethodJWT, UserID: "u1"})
 	doc := func(owner string) *mongorpcv1.Document {
 		return &mongorpcv1.Document{Fields: map[string]*mongorpcv1.Value{
@@ -194,7 +194,7 @@ func TestRulesInterceptor_InsertManyChecksEveryDocument(t *testing.T) {
 }
 
 func TestRulesInterceptor_AggregateChecksReferencedCollections(t *testing.T) {
-	e := newEngine(t, RuleConfig{Path: "d/public", Operation: "read", Allow: "true"})
+	e := newTestEngine(t, RuleConfig{Path: "d/public", Operation: "read", Allow: "true"})
 	ctx := context.Background()
 	agg := func(stages ...*mongorpcv1.PipelineStage) *mongorpcv1.AggregateRequest {
 		return &mongorpcv1.AggregateRequest{Pipeline: &mongorpcv1.AggregationPipeline{Database: "d", Collection: "public", Stages: stages}}
@@ -233,7 +233,7 @@ func (f *fakeStream) RecvMsg(m interface{}) error {
 }
 
 func TestStreamRulesInterceptor_Enforces(t *testing.T) {
-	e := newEngine(t, RuleConfig{Path: "d/public", Operation: "read", Allow: "true"})
+	e := newTestEngine(t, RuleConfig{Path: "d/public", Operation: "read", Allow: "true"})
 	run := func(coll string) error {
 		ss := &fakeStream{ctx: context.Background(), msgs: []*mongorpcv1.RunQueryRequest{{Query: &mongorpcv1.Query{Database: "d", Collection: coll}}}}
 		handlerRan := false
@@ -257,7 +257,7 @@ func TestStreamRulesInterceptor_Enforces(t *testing.T) {
 }
 
 func TestRulesInterceptor_PerDocumentReads(t *testing.T) {
-	e := newEngine(t, RuleConfig{Path: "d/c", Operation: "read", Allow: "existing.owner == auth.userId"})
+	e := newTestEngine(t, RuleConfig{Path: "d/c", Operation: "read", Allow: "existing.owner == auth.userId"})
 	ctx := auth.WithPrincipal(context.Background(), &auth.Principal{Method: auth.MethodJWT, UserID: "alice"})
 
 	// Document reads are left to the handler, which checks each document.
@@ -274,12 +274,12 @@ func TestRulesInterceptor_PerDocumentReads(t *testing.T) {
 }
 
 func TestRulesInterceptor_DocumentIndependentReadRuleStillDeniesEarly(t *testing.T) {
-	e := newEngine(t, RuleConfig{Path: "d/c", Operation: "read", Allow: "auth.userId != ''"})
+	e := newTestEngine(t, RuleConfig{Path: "d/c", Operation: "read", Allow: "auth.userId != ''"})
 	wantCode(t, callUnary(t, e, context.Background(), svc+"ListDocuments", &mongorpcv1.ListDocumentsRequest{Database: "d", Collection: "c"}), codes.PermissionDenied)
 }
 
 func TestRulesInterceptor_PerDocumentWrites(t *testing.T) {
-	e := newEngine(t,
+	e := newTestEngine(t,
 		RuleConfig{Path: "d/c", Operation: "update", Allow: "existing.owner == auth.userId"},
 		RuleConfig{Path: "d/c", Operation: "delete", Allow: "existing.owner == auth.userId"},
 	)
@@ -304,6 +304,6 @@ func TestRulesInterceptor_PerDocumentWrites(t *testing.T) {
 }
 
 func TestRulesInterceptor_DocumentIndependentWriteRuleStillDeniesEarly(t *testing.T) {
-	e := newEngine(t, RuleConfig{Path: "d/c", Operation: "delete", Allow: "auth.userId != ''"})
+	e := newTestEngine(t, RuleConfig{Path: "d/c", Operation: "delete", Allow: "auth.userId != ''"})
 	wantCode(t, callUnary(t, e, context.Background(), svc+"DeleteDocument", &mongorpcv1.DeleteDocumentRequest{Database: "d", Collection: "c", Id: &mongorpcv1.ObjectId{Hex: "x"}}), codes.PermissionDenied)
 }

@@ -16,6 +16,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/mongorpc/mongorpc/internal/auth"
+	"github.com/mongorpc/mongorpc/internal/oauth"
 )
 
 // AuthConfig holds authentication configuration.
@@ -30,6 +31,10 @@ type AuthConfig struct {
 	JWTIssuer string
 	// JWTAudience, when set, must be present in the token's "aud" claim.
 	JWTAudience string
+	// OAuth, when set, accepts access tokens signed with an asymmetric
+	// algorithm by an external OAuth authorization server (see package
+	// oauth). HS-signed tokens are still checked against JWTSecret.
+	OAuth *oauth.Verifier
 	// AdminKey and AdminSecret authenticate an admin caller through the
 	// x-admin-key and x-admin-secret headers. Both must be set to enable it.
 	AdminKey    string
@@ -92,7 +97,15 @@ func (a *Authenticator) Authenticate(ctx context.Context, fullMethod string) (co
 		if !found {
 			return nil, status.Error(codes.Unauthenticated, "unsupported authorization scheme")
 		}
-		p, err := a.verifyJWT(token)
+		p, err := a.verifyBearer(ctx, token)
+		if errors.Is(err, oauth.ErrInsufficientScope) {
+			slog.Debug("OAuth token lacks required scope", "method", fullMethod, "error", err)
+			return nil, status.Error(codes.PermissionDenied, "insufficient scope")
+		}
+		if errors.Is(err, oauth.ErrUnavailable) {
+			slog.Warn("OAuth signing keys unavailable", "method", fullMethod, "error", err)
+			return nil, status.Error(codes.Unavailable, "authorization server keys unavailable")
+		}
 		if err != nil {
 			slog.Debug("JWT authentication failed", "method", fullMethod, "error", err)
 			return nil, status.Error(codes.Unauthenticated, "invalid token")
@@ -114,6 +127,27 @@ func (a *Authenticator) validAdmin(key, secret string) bool {
 	keyOK := subtle.ConstantTimeCompare([]byte(key), []byte(a.config.AdminKey)) == 1
 	secretOK := subtle.ConstantTimeCompare([]byte(secret), []byte(a.config.AdminSecret)) == 1
 	return keyOK && secretOK
+}
+
+// verifyBearer verifies a bearer token. Tokens signed with an HMAC
+// algorithm are checked against the shared JWT secret; any other token goes
+// to the OAuth verifier, when one is configured. Each verifier accepts only
+// its own algorithms, so a token cannot be steered to the weaker check.
+func (a *Authenticator) verifyBearer(ctx context.Context, token string) (*auth.Principal, error) {
+	if a.config.OAuth != nil && !isHMAC(token) {
+		return a.config.OAuth.Verify(ctx, token)
+	}
+	return a.verifyJWT(token)
+}
+
+// isHMAC reports whether the token's header names an HS* algorithm.
+func isHMAC(token string) bool {
+	t, _, err := jwt.NewParser().ParseUnverified(token, jwt.MapClaims{})
+	if err != nil {
+		return false
+	}
+	alg, _ := t.Header["alg"].(string)
+	return strings.HasPrefix(alg, "HS")
 }
 
 // verifyJWT checks the token's signature and registered claims and maps

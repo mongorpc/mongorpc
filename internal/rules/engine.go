@@ -28,6 +28,8 @@ type Request struct {
 	UserID    string
 	UserEmail string
 	IsAdmin   bool
+	Method    string
+	Scopes    []string
 	Claims    map[string]interface{}
 
 	// Resource information
@@ -163,6 +165,13 @@ func (e *Engine) Evaluate(ctx context.Context, req *Request) (bool, error) {
 		return e.defaults[req.Operation], nil
 	}
 
+	// auth.scopes is always a list, so `"x" in auth.scopes` works for
+	// callers without scopes too.
+	scopes := req.Scopes
+	if scopes == nil {
+		scopes = []string{}
+	}
+
 	// Build evaluation context
 	evalCtx := map[string]interface{}{
 		"request": map[string]interface{}{
@@ -175,6 +184,8 @@ func (e *Engine) Evaluate(ctx context.Context, req *Request) (bool, error) {
 			"userId":  req.UserID,
 			"email":   req.UserEmail,
 			"isAdmin": req.IsAdmin,
+			"method":  req.Method,
+			"scopes":  scopes,
 			"claims":  req.Claims,
 		},
 		"resource": map[string]interface{}{
