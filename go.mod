@@ -3,9 +3,13 @@ module github.com/mongorpc/mongorpc
 go 1.26.0
 
 require (
+	connectrpc.com/connect/v2 v2.0.0
+	connectrpc.com/cors v0.1.0
+	connectrpc.com/vanguard v0.6.0
 	github.com/golang-jwt/jwt/v5 v5.4.0
 	github.com/google/cel-go v0.31.0
 	github.com/prometheus/client_golang v1.23.2
+	github.com/rs/cors v1.11.1
 	github.com/urfave/cli/v2 v2.27.5
 	go.mongodb.org/mongo-driver/v2 v2.11.0
 	go.opentelemetry.io/otel v1.48.0

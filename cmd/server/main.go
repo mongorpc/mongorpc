@@ -1,8 +1,10 @@
-// MongoRPC Server - A gRPC proxy for MongoDB.
+// MongoRPC Server - an RPC API for MongoDB, served over gRPC, gRPC-Web and
+// Connect (protobuf or JSON) on a single port.
 package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net"
@@ -12,10 +14,16 @@ import (
 	"syscall"
 	"time"
 
+	"connectrpc.com/connect/v2"
+	"connectrpc.com/vanguard/vanguardgrpc"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"github.com/urfave/cli/v2"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/health"
+	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 	"google.golang.org/grpc/reflection"
+	reflectionv1 "google.golang.org/grpc/reflection/grpc_reflection_v1"
+	reflectionv1alpha "google.golang.org/grpc/reflection/grpc_reflection_v1alpha"
 
 	mongorpcv1 "github.com/mongorpc/mongorpc/gen/mongorpc/v1"
 	mongorpcapi "github.com/mongorpc/mongorpc/internal/api/mongorpc"
@@ -24,13 +32,14 @@ import (
 	"github.com/mongorpc/mongorpc/internal/observability"
 	"github.com/mongorpc/mongorpc/internal/repository/mongodb"
 	"github.com/mongorpc/mongorpc/internal/rules"
+	"github.com/mongorpc/mongorpc/internal/transport"
 )
 
 func main() {
 	app := &cli.App{
 		Name:    "mongorpc",
 		Version: "1.0.1",
-		Usage:   "A gRPC proxy for MongoDB",
+		Usage:   "An RPC API for MongoDB over gRPC, gRPC-Web and Connect",
 		Flags: []cli.Flag{
 			&cli.StringFlag{
 				Name:    "address",
@@ -122,6 +131,11 @@ func main() {
 				Name:    "admin-secret",
 				Usage:   "Admin API secret for privileged operations",
 				EnvVars: []string{"MONGORPC_ADMIN_SECRET"},
+			},
+			&cli.StringSliceFlag{
+				Name:    "cors-origins",
+				Usage:   "Origins allowed to call the API from a browser (\"*\" for any); CORS is off when empty",
+				EnvVars: []string{"CORS_ORIGINS"},
 			},
 			&cli.StringFlag{
 				Name:    "rules",
@@ -262,11 +276,13 @@ func run(c *cli.Context) error {
 		slog.Info("Circuit breaker enabled", "threshold", threshold)
 	}
 
-	// Create gRPC server with middleware
-	grpcServer := grpc.NewServer(
-		grpc.ChainUnaryInterceptor(unaryChain...),
-		grpc.ChainStreamInterceptor(streamChain...),
-	)
+	// Register services on a connect-go server. The gRPC-generated stubs are
+	// adapted by vanguardgrpc, and the transport registrar threads the
+	// grpc-go interceptor chain into every method, so the same middleware
+	// runs whichever protocol the client speaks.
+	connectServer := connect.NewServer()
+	baseRegistrar := vanguardgrpc.NewServiceRegistrar(connectServer)
+	registrar := transport.NewRegistrar(baseRegistrar, unaryChain, streamChain)
 
 	// Register MongoRPC service
 	adminKey := c.String("admin-key")
@@ -275,10 +291,23 @@ func run(c *cli.Context) error {
 		slog.Info("Admin API enabled")
 	}
 	mongorpcService := mongorpcapi.NewServer(mongoClient, rulesEngine, adminKey, adminSecret)
-	mongorpcv1.RegisterMongoRPCServer(grpcServer, mongorpcService)
+	mongorpcv1.RegisterMongoRPCServer(registrar, mongorpcService)
 
-	// Enable reflection for debugging
-	reflection.Register(grpcServer)
+	// Standard gRPC health checks, without auth so load balancers and
+	// Kubernetes probes can reach them.
+	healthServer := health.NewServer()
+	healthpb.RegisterHealthServer(baseRegistrar, healthServer)
+
+	// Enable reflection for debugging (grpcurl, buf curl). It sits behind the
+	// same middleware as the API.
+	reflectionOpts := reflection.ServerOptions{Services: registrar}
+	reflectionv1.RegisterServerReflectionServer(registrar, reflection.NewServerV1(reflectionOpts))
+	reflectionv1alpha.RegisterServerReflectionServer(registrar, reflection.NewServer(reflectionOpts))
+
+	httpServer := transport.NewHTTPServer(
+		cfg.ServerAddress,
+		transport.NewHandler(connectServer, c.StringSlice("cors-origins")),
+	)
 
 	// Start metrics server
 	metricsAddr := c.String("metrics-address")
@@ -313,10 +342,22 @@ func run(c *cli.Context) error {
 	go func() {
 		<-sigCh
 		slog.Info("Shutting down server...")
-		grpcServer.GracefulStop()
+		healthServer.Shutdown()
+		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer shutdownCancel()
+		if err := httpServer.Shutdown(shutdownCtx); err != nil {
+			slog.Error("Graceful shutdown failed", "error", err)
+		}
 		cancel()
 	}()
 
-	slog.Info("MongoRPC server starting", "address", cfg.ServerAddress, "metrics", metricsAddr)
-	return grpcServer.Serve(listener)
+	slog.Info("MongoRPC server starting",
+		"address", cfg.ServerAddress,
+		"protocols", "grpc,grpc-web,connect",
+		"metrics", metricsAddr,
+	)
+	if err := httpServer.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return nil
 }

@@ -67,10 +67,29 @@ Or build locally with `docker build -t mongorpc .`.
 
 | Flag | Environment | Default | Description |
 |------|-------------|---------|-------------|
-| `--address` | `SERVER_ADDRESS` | `localhost:50051` | gRPC server address |
+| `--address` | `SERVER_ADDRESS` | `localhost:50051` | Listen address for gRPC, gRPC-Web and Connect |
 | `--mongodb-uri` | `MONGODB_URI` | `mongodb://localhost:27017` | MongoDB connection URI |
 | `--database` | `MONGODB_DATABASE` | `mongorpc` | Default database |
 | `--debug` | `DEBUG` | `false` | Enable debug logging |
+| `--cors-origins` | `CORS_ORIGINS` | (none) | Browser origins allowed to call the API (`*` for any); CORS is off when empty |
+
+### Protocols
+
+One port serves three protocols, chosen per request by content type:
+
+- **gRPC** over HTTP/2, with or without TLS (cleartext h2c), for Go, Dart, Swift and other gRPC clients.
+- **gRPC-Web** for browser clients that already speak it.
+- **Connect** over HTTP/1.1 or HTTP/2, with binary protobuf or JSON. This is what `@mongorpc/client` uses in browsers, Node, Deno, Bun and edge runtimes such as Cloudflare Workers and Vercel Edge.
+
+Because Connect accepts plain JSON, any HTTP client can call the API:
+
+```bash
+curl -H 'Content-Type: application/json' \
+  -d '{"database": "test"}' \
+  http://localhost:50051/mongorpc.v1.MongoRPC/ListCollections
+```
+
+The standard `grpc.health.v1.Health` service is served without authentication for load balancer and Kubernetes probes.
 
 ## Client Libraries
 

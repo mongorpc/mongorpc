@@ -4,6 +4,11 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+- **Browser and edge support**: the server now speaks gRPC, gRPC-Web and the Connect protocol (protobuf or JSON) on one port, using connect-go with vanguardgrpc. Existing gRPC clients keep working unchanged.
+- `--cors-origins` / `CORS_ORIGINS` to allow browser calls from other origins.
+- Standard `grpc.health.v1.Health` service and gRPC reflection v1 (v1alpha kept).
+
 ### Security
 - **Identity comes only from verified credentials.** The rules engine no longer reads `x-user-id`, `x-user-email` or `x-is-admin` from client metadata. `auth.*` in rules is filled from a verified JWT (`sub`, `email`, signed `admin` claim, all other claims under `auth.claims`) or from the admin key/secret. An API key authenticates a service and carries no user identity or admin rights.
 - **JWT verification.** Bearer tokens are now verified (HS256/384/512, `exp` required, optional issuer and audience) using `--jwt-secret`, `--jwt-issuer` and `--jwt-audience`. Previously any non-empty token was accepted.
@@ -11,7 +16,7 @@ All notable changes to this project will be documented in this file.
 - **Streaming RPCs are enforced.** `RunQuery`, `Aggregate`, `BatchGetDocuments`, `Watch` and `WatchDatabase` are checked before the handler runs. Aggregations also need read access to `$lookup`, `$graphLookup` and `$unionWith` collections, and `$out`, `$merge` and raw stages need admin.
 - Admin key comparison is constant-time, and the server refuses to start if the rules engine cannot be created.
 
-### Added
+### Added (security)
 - Circuit breaker is wired into the server (`--circuit-breaker-threshold`, default 5, 0 disables; `--circuit-breaker-timeout`, default 30s).
 
 ### Breaking
