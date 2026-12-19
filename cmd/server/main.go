@@ -283,13 +283,19 @@ func run(c *cli.Context) error {
 	// Start metrics server
 	metricsAddr := c.String("metrics-address")
 	go func() {
-		http.Handle("/metrics", promhttp.Handler())
-		http.HandleFunc("/health", func(w http.ResponseWriter, r *http.Request) {
+		mux := http.NewServeMux()
+		mux.Handle("/metrics", promhttp.Handler())
+		mux.HandleFunc("/health", func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusOK)
-			w.Write([]byte("OK"))
+			_, _ = w.Write([]byte("OK"))
 		})
+		metricsServer := &http.Server{
+			Addr:              metricsAddr,
+			Handler:           mux,
+			ReadHeaderTimeout: 10 * time.Second,
+		}
 		slog.Info("Metrics server starting", "address", metricsAddr)
-		if err := http.ListenAndServe(metricsAddr, nil); err != nil {
+		if err := metricsServer.ListenAndServe(); err != nil {
 			slog.Error("Metrics server error", "error", err)
 		}
 	}()
