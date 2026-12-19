@@ -9,12 +9,14 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/google/uuid"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	mongorpcv1 "github.com/mongorpc/mongorpc/gen/mongorpc/v1"
 	"github.com/mongorpc/mongorpc/internal/auth"
@@ -436,6 +438,44 @@ func bsonToValue(v interface{}) (*mongorpcv1.Value, error) {
 		return &mongorpcv1.Value{
 			ValueType: &mongorpcv1.Value_ArrayValue{ArrayValue: arrayVal},
 		}, nil
+	case bson.D:
+		m := make(bson.M, len(val))
+		for _, e := range val {
+			m[e.Key] = e.Value
+		}
+		return bsonToValue(m)
+	case []interface{}:
+		return bsonToValue(bson.A(val))
+	case map[string]interface{}:
+		return bsonToValue(bson.M(val))
+	case float32:
+		return &mongorpcv1.Value{ValueType: &mongorpcv1.Value_DoubleValue{DoubleValue: float64(val)}}, nil
+	case bson.DateTime:
+		return &mongorpcv1.Value{ValueType: &mongorpcv1.Value_TimestampValue{TimestampValue: timestamppb.New(val.Time())}}, nil
+	case time.Time:
+		return &mongorpcv1.Value{ValueType: &mongorpcv1.Value_TimestampValue{TimestampValue: timestamppb.New(val)}}, nil
+	case bson.Timestamp:
+		// Internal oplog timestamp: seconds, with the increment in nanos.
+		return &mongorpcv1.Value{ValueType: &mongorpcv1.Value_TimestampValue{TimestampValue: &timestamppb.Timestamp{Seconds: int64(val.T), Nanos: int32(min(val.I, 999_999_999))}}}, nil
+	case bson.Decimal128:
+		return &mongorpcv1.Value{ValueType: &mongorpcv1.Value_Decimal128Value{Decimal128Value: &mongorpcv1.Decimal128{Value: val.String()}}}, nil
+	case bson.Binary:
+		if (val.Subtype == bson.TypeBinaryUUID || val.Subtype == bson.TypeBinaryUUIDOld) && len(val.Data) == 16 {
+			if u, err := uuid.FromBytes(val.Data); err == nil {
+				return &mongorpcv1.Value{ValueType: &mongorpcv1.Value_UuidValue{UuidValue: &mongorpcv1.UUID{Value: u.String()}}}, nil
+			}
+		}
+		return &mongorpcv1.Value{ValueType: &mongorpcv1.Value_BytesValue{BytesValue: val.Data}}, nil
+	case []byte:
+		return &mongorpcv1.Value{ValueType: &mongorpcv1.Value_BytesValue{BytesValue: val}}, nil
+	case bson.Regex:
+		return &mongorpcv1.Value{ValueType: &mongorpcv1.Value_RegexValue{RegexValue: &mongorpcv1.Regex{Pattern: val.Pattern, Options: val.Options}}}, nil
+	case bson.MinKey:
+		return &mongorpcv1.Value{ValueType: &mongorpcv1.Value_MinKeyValue{MinKeyValue: &mongorpcv1.MinKey{}}}, nil
+	case bson.MaxKey:
+		return &mongorpcv1.Value{ValueType: &mongorpcv1.Value_MaxKeyValue{MaxKeyValue: &mongorpcv1.MaxKey{}}}, nil
+	case bson.Null, bson.Undefined:
+		return &mongorpcv1.Value{ValueType: &mongorpcv1.Value_NullValue{}}, nil
 	default:
 		// For unknown types, convert to string representation
 		return &mongorpcv1.Value{
@@ -514,6 +554,47 @@ func valueToBSON(val *mongorpcv1.Value) (interface{}, error) {
 			result = append(result, bsonVal)
 		}
 		return result, nil
+	case *mongorpcv1.Value_TimestampValue:
+		if v.TimestampValue == nil {
+			return nil, nil
+		}
+		if err := v.TimestampValue.CheckValid(); err != nil {
+			return nil, fmt.Errorf("invalid timestamp: %w", err)
+		}
+		return bson.NewDateTimeFromTime(v.TimestampValue.AsTime()), nil
+	case *mongorpcv1.Value_Decimal128Value:
+		if v.Decimal128Value == nil {
+			return nil, nil
+		}
+		d, err := bson.ParseDecimal128(v.Decimal128Value.Value)
+		if err != nil {
+			return nil, fmt.Errorf("invalid decimal128 %q: %w", v.Decimal128Value.Value, err)
+		}
+		return d, nil
+	case *mongorpcv1.Value_UuidValue:
+		if v.UuidValue == nil {
+			return nil, nil
+		}
+		u, err := uuid.Parse(v.UuidValue.Value)
+		if err != nil {
+			return nil, fmt.Errorf("invalid uuid %q: %w", v.UuidValue.Value, err)
+		}
+		return bson.Binary{Subtype: bson.TypeBinaryUUID, Data: u[:]}, nil
+	case *mongorpcv1.Value_RegexValue:
+		if v.RegexValue == nil {
+			return nil, nil
+		}
+		return bson.Regex{Pattern: v.RegexValue.Pattern, Options: v.RegexValue.Options}, nil
+	case *mongorpcv1.Value_GeoPointValue:
+		if v.GeoPointValue == nil {
+			return nil, nil
+		}
+		// Stored as a GeoJSON point, which 2dsphere indexes understand.
+		return bson.M{"type": "Point", "coordinates": bson.A{v.GeoPointValue.Longitude, v.GeoPointValue.Latitude}}, nil
+	case *mongorpcv1.Value_MinKeyValue:
+		return bson.MinKey{}, nil
+	case *mongorpcv1.Value_MaxKeyValue:
+		return bson.MaxKey{}, nil
 	default:
 		return nil, fmt.Errorf("unsupported value type: %T", val.ValueType)
 	}

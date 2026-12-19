@@ -5,6 +5,7 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
 ### Fixed
+- Dates, Decimal128, UUIDs, regular expressions, geo points and min/max keys sent by the SDKs were rejected with `InvalidArgument: unsupported value type` (a Go `time.Time`, for example), and stored dates, decimals, UUIDs, binary data and regexes were returned as strings. They now map to and from their BSON types in documents, filters and updates, and rules see dates as CEL timestamps.
 - `Watch` rejects a `start_at_operation_time` with negative or too-large seconds or a negative increment with `InvalidArgument`, instead of wrapping it into a different oplog time. `cluster_time` is left off an event whose increment is outside the protobuf `nanos` range (over 999,999,999), so JSON encoding cannot fail on it.
 - `--idempotency-ttl` is clamped to between 1 second and about 68 years when creating or updating (collMod) the TTL index, so a sub-second or huge value no longer expires keys immediately or overflows.
 - Checked type assertions and an explicit ignored error on change-stream close (static analysis findings from 2.0.0).

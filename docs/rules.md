@@ -45,3 +45,21 @@ checked once per request, before the query runs.
 
 Add an index on the fields your rules check (such as `owner`), and filter on
 them in your queries: rules filter results, they do not rewrite your query.
+
+## Write rules see the request, not the stored document
+
+`create`, `update` and `delete` rules are checked once per request, before
+the write, with `incoming` set to the new document (create) or the update
+operators (update, for example `incoming['$set']`). They do not get
+`existing`, so a rule cannot yet say "only the owner may update or delete
+this document". A write rule that reads `existing` fails to evaluate and the
+call is refused.
+
+What you can enforce today:
+
+- On create, stamp ownership: `incoming.owner == auth.userId`.
+- On update, stop ownership changes: `!('$set' in incoming && 'owner' in incoming['$set'])`.
+- Restrict update and delete to signed-in users, a role claim (`auth.claims.role == 'editor'`), or admins.
+- For writes that must be owner-only, send them through your backend with admin credentials, or keep each user's data in a collection only they can write.
+
+Per-document checks for update and delete are planned.

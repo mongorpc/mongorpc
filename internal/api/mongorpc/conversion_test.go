@@ -2,8 +2,11 @@ package mongorpc
 
 import (
 	"testing"
+	"time"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	mongorpcv1 "github.com/mongorpc/mongorpc/gen/mongorpc/v1"
 )
@@ -259,5 +262,78 @@ func TestDocumentToBSON_NilDocument(t *testing.T) {
 
 	if len(result) != 0 {
 		t.Errorf("expected empty document, got %d elements", len(result))
+	}
+}
+
+// Dates, decimals, UUIDs, regexes and min/max keys sent by the SDKs must
+// reach MongoDB as their BSON types and come back as the same proto values.
+func TestValueRoundTrip_ExtendedTypes(t *testing.T) {
+	when := time.Date(2026, 12, 19, 18, 30, 0, 123_000_000, time.UTC)
+	values := map[string]*mongorpcv1.Value{
+		"timestamp": {ValueType: &mongorpcv1.Value_TimestampValue{TimestampValue: timestamppb.New(when)}},
+		"decimal":   {ValueType: &mongorpcv1.Value_Decimal128Value{Decimal128Value: &mongorpcv1.Decimal128{Value: "1234.5678"}}},
+		"uuid":      {ValueType: &mongorpcv1.Value_UuidValue{UuidValue: &mongorpcv1.UUID{Value: "550e8400-e29b-41d4-a716-446655440000"}}},
+		"regex":     {ValueType: &mongorpcv1.Value_RegexValue{RegexValue: &mongorpcv1.Regex{Pattern: "^a", Options: "i"}}},
+		"minKey":    {ValueType: &mongorpcv1.Value_MinKeyValue{MinKeyValue: &mongorpcv1.MinKey{}}},
+		"maxKey":    {ValueType: &mongorpcv1.Value_MaxKeyValue{MaxKeyValue: &mongorpcv1.MaxKey{}}},
+	}
+	for name, in := range values {
+		t.Run(name, func(t *testing.T) {
+			b, err := valueToBSON(in)
+			if err != nil {
+				t.Fatalf("valueToBSON: %v", err)
+			}
+			// Round-trip through real BSON encoding, as the driver would.
+			raw, err := bson.Marshal(bson.D{{Key: "v", Value: b}})
+			if err != nil {
+				t.Fatalf("marshal: %v", err)
+			}
+			var decoded bson.M
+			if err := bson.Unmarshal(raw, &decoded); err != nil {
+				t.Fatalf("unmarshal: %v", err)
+			}
+			out, err := bsonToValue(decoded["v"])
+			if err != nil {
+				t.Fatalf("bsonToValue: %v", err)
+			}
+			if !proto.Equal(in, out) {
+				t.Fatalf("round trip changed the value:\n in: %v\nout: %v", in, out)
+			}
+		})
+	}
+}
+
+func TestValueToBSON_GeoPoint(t *testing.T) {
+	b, err := valueToBSON(&mongorpcv1.Value{ValueType: &mongorpcv1.Value_GeoPointValue{GeoPointValue: &mongorpcv1.GeoPoint{Longitude: 4.9, Latitude: 52.37}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, ok := b.(bson.M)
+	if !ok || m["type"] != "Point" {
+		t.Fatalf("want a GeoJSON point, got %#v", b)
+	}
+	if c := m["coordinates"].(bson.A); c[0] != 4.9 || c[1] != 52.37 {
+		t.Fatalf("want [lng, lat], got %v", c)
+	}
+}
+
+func TestValueToBSON_InvalidExtendedTypes(t *testing.T) {
+	for name, v := range map[string]*mongorpcv1.Value{
+		"decimal": {ValueType: &mongorpcv1.Value_Decimal128Value{Decimal128Value: &mongorpcv1.Decimal128{Value: "not a number"}}},
+		"uuid":    {ValueType: &mongorpcv1.Value_UuidValue{UuidValue: &mongorpcv1.UUID{Value: "nope"}}},
+	} {
+		if _, err := valueToBSON(v); err == nil {
+			t.Errorf("%s: want an error", name)
+		}
+	}
+}
+
+func TestBsonToValue_BSOND(t *testing.T) {
+	v, err := bsonToValue(bson.D{{Key: "a", Value: int32(1)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.GetMapValue().GetFields()["a"].GetInt32Value() != 1 {
+		t.Fatalf("want a map, got %v", v)
 	}
 }
