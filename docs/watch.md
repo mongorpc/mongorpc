@@ -36,7 +36,7 @@ Every MongoRPC SDK follows the same rules:
 
 1. Keep the latest `resume_token` from any response, with or without an event.
 2. On `Unavailable`, `DeadlineExceeded`, `Internal` or a dropped connection, reconnect with exponential backoff (0.5s doubling to 30s, with jitter) and `resume_after` set to that token.
-3. On `OutOfRange`, the resume point has left the oplog. Drop the token, re-read the data the app shows, then open a new stream without a start point.
+3. On `OutOfRange`, the resume point has left the oplog. Drop the token and open a new stream without a start point. Once that stream sends its first response (the token sent on open), re-read the data the app shows. Re-reading only after the new stream is open means no write can fall between the re-read and the stream's start. Hold the events that arrive while the re-read runs and apply them, in order, after installing its result, so an older re-read cannot overwrite a newer change.
 4. On `Unauthenticated`, `PermissionDenied` or `InvalidArgument`, stop and report the error.
 
 A resumed stream can repeat the last change the client already handled, so
