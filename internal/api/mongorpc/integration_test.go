@@ -36,7 +36,7 @@ func TestMain(m *testing.M) {
 		panic("Failed to connect to MongoDB: " + err.Error())
 	}
 
-	testServer = mongorpcapi.NewServer(testDB)
+	testServer = mongorpcapi.NewServer(testDB, nil, "", "")
 
 	// Run tests
 	code := m.Run()
