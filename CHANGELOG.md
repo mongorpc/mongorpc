@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Added
+- **Browser and edge support**: the server now speaks gRPC, gRPC-Web and the Connect protocol (protobuf or JSON) on one port, using connect-go with vanguardgrpc. Existing gRPC clients keep working unchanged.
+- `--cors-origins` / `CORS_ORIGINS` to allow browser calls from other origins.
+- Standard `grpc.health.v1.Health` service and gRPC reflection v1 (v1alpha kept).
+
 ## [1.0.0] - 2026-01-05
 
 ### Added
