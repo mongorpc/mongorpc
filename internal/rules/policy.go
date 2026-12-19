@@ -18,10 +18,11 @@ type Check struct {
 	Collection string
 	DocumentID string
 	Incoming   map[string]interface{}
-	// PerDocument marks a read whose rule is evaluated by the handler
-	// against each document it returns, with `existing` set to that
-	// document. The interceptor does not evaluate it: without the document
-	// a rule such as `existing.owner == auth.userId` cannot be decided.
+	// PerDocument marks a check whose rule, when it reads `existing`, is
+	// evaluated by the handler against each document it returns, updates
+	// or deletes, with `existing` set to that document. The interceptor
+	// does not evaluate such a rule: without the document a rule such as
+	// `existing.owner == auth.userId` cannot be decided.
 	PerDocument bool
 }
 
@@ -73,9 +74,9 @@ func PlanChecks(fullMethod string, req interface{}) (checks []Check, ok bool) {
 	case *mongorpcv1.CreateDocumentRequest:
 		return expect(method, "CreateDocument", []Check{{Operation: OpCreate, Database: r.GetDatabase(), Collection: r.GetCollection(), Incoming: documentToMap(r.GetDocument())}})
 	case *mongorpcv1.UpdateDocumentRequest:
-		return expect(method, "UpdateDocument", []Check{{Operation: OpUpdate, Database: r.GetDatabase(), Collection: r.GetCollection(), DocumentID: r.GetId().GetHex(), Incoming: updateSpecToMap(r.GetUpdate())}})
+		return expect(method, "UpdateDocument", []Check{{Operation: OpUpdate, Database: r.GetDatabase(), Collection: r.GetCollection(), DocumentID: r.GetId().GetHex(), Incoming: updateSpecToMap(r.GetUpdate()), PerDocument: true}})
 	case *mongorpcv1.DeleteDocumentRequest:
-		return expect(method, "DeleteDocument", []Check{{Operation: OpDelete, Database: r.GetDatabase(), Collection: r.GetCollection(), DocumentID: r.GetId().GetHex()}})
+		return expect(method, "DeleteDocument", []Check{{Operation: OpDelete, Database: r.GetDatabase(), Collection: r.GetCollection(), DocumentID: r.GetId().GetHex(), PerDocument: true}})
 
 	// Reads and queries.
 	case *mongorpcv1.BatchGetDocumentsRequest:
@@ -111,9 +112,9 @@ func PlanChecks(fullMethod string, req interface{}) (checks []Check, ok bool) {
 		}
 		return expect(method, "InsertMany", checks)
 	case *mongorpcv1.UpdateManyRequest:
-		return expect(method, "UpdateMany", []Check{{Operation: OpUpdate, Database: r.GetDatabase(), Collection: r.GetCollection(), Incoming: updateSpecToMap(r.GetUpdate())}})
+		return expect(method, "UpdateMany", []Check{{Operation: OpUpdate, Database: r.GetDatabase(), Collection: r.GetCollection(), Incoming: updateSpecToMap(r.GetUpdate()), PerDocument: true}})
 	case *mongorpcv1.DeleteManyRequest:
-		return expect(method, "DeleteMany", one(OpDelete, r.GetDatabase(), r.GetCollection()))
+		return expect(method, "DeleteMany", []Check{{Operation: OpDelete, Database: r.GetDatabase(), Collection: r.GetCollection(), PerDocument: true}})
 	case *mongorpcv1.BulkWriteRequest:
 		return expect(method, "BulkWrite", bulkWriteChecks(r.GetBulkWrite()))
 	case *mongorpcv1.FindOneAndUpdateRequest:

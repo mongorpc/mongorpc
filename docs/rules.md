@@ -14,6 +14,12 @@ rules:
   - path: "app/todos"
     operation: create
     allow: "auth.userId != '' && incoming.owner == auth.userId"
+  - path: "app/todos"
+    operation: update
+    allow: "existing.owner == auth.userId && !('$set' in incoming && 'owner' in incoming['$set'])"
+  - path: "app/todos"
+    operation: delete
+    allow: "existing.owner == auth.userId"
 ```
 
 ## Variables
@@ -23,7 +29,7 @@ rules:
 | `auth.userId`, `auth.email`, `auth.isAdmin`, `auth.claims` | From the verified JWT (`sub`, `email`, `admin`, all claims). Empty for anonymous callers. |
 | `request.database`, `request.collection`, `request.documentId`, `request.operation` | The request. |
 | `incoming` | The document or update being written. |
-| `existing` | The stored document a read returns (see below). |
+| `existing` | The stored document a read returns, or an update or delete changes (see below). An empty map when there is none. |
 
 ## Read rules are checked per document
 
@@ -46,20 +52,28 @@ checked once per request, before the query runs.
 Add an index on the fields your rules check (such as `owner`), and filter on
 them in your queries: rules filter results, they do not rewrite your query.
 
-## Write rules see the request, not the stored document
+## Update and delete rules are checked per document
 
-`create`, `update` and `delete` rules are checked once per request, before
-the write, with `incoming` set to the new document (create) or the update
-operators (update, for example `incoming['$set']`). They do not get
-`existing`, so a rule cannot yet say "only the owner may update or delete
-this document". A write rule that reads `existing` fails to evaluate and the
-call is refused.
+An `update` or `delete` rule that uses `existing` is evaluated against every
+document the write would change, with `existing` set to that document and
+`incoming` to the update operators (for example `incoming['$set']`):
 
-What you can enforce today:
+- `UpdateDocument` and `DeleteDocument` of a document the caller may not change return `PermissionDenied` and change nothing. A missing document matches nothing, as before.
+- `UpdateMany` and `DeleteMany` (and the MCP `update_documents` and `delete_documents` tools) check every matching document first. If any is denied, the whole call returns `PermissionDenied` and nothing is written, so filter on the owner field: `{owner: <me>}`. At most 1,000 documents can be changed per call this way; more returns `FailedPrecondition`.
+- An upsert that inserts is checked with `existing` as an empty map. `existing.owner == auth.userId` then fails and denies it; allow inserts with `existing.size() == 0 || existing.owner == auth.userId`, and guard `incoming` as needed.
 
-- On create, stamp ownership: `incoming.owner == auth.userId`.
-- On update, stop ownership changes: `!('$set' in incoming && 'owner' in incoming['$set'])`.
-- Restrict update and delete to signed-in users, a role claim (`auth.claims.role == 'editor'`), or admins.
-- For writes that must be owner-only, send them through your backend with admin credentials, or keep each user's data in a collection only they can write.
+Each document is written only while it is exactly as it was when the rule
+was checked. If it changed in between, it is read and checked again, so a
+concurrent change of owner cannot slip through; a document that keeps
+changing returns `Aborted`. A multi-document write is not atomic: if a
+document changes to one the caller may not touch after the first check,
+the call stops with `PermissionDenied` after writing the documents before
+it. Use an `idempotency_key` to make the write one transaction.
 
-Per-document checks for update and delete are planned.
+`FindOneAndUpdate`, `FindOneAndReplace`, `FindOneAndDelete` and `BulkWrite`
+against an update or delete rule that uses `existing` return
+`PermissionDenied`.
+
+An update or delete rule that does not use `existing` (for example
+`auth.userId != ''`) is checked once per request and cannot tell owners
+apart: any signed-in user could change any document.

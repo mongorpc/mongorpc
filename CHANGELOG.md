@@ -4,6 +4,11 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Security
+- **Update and delete rules can check the stored document.** An `update` or `delete` rule that uses `existing` is now evaluated against every document `UpdateDocument`, `DeleteDocument`, `UpdateMany` and `DeleteMany` (and the MCP write tools) would change, so `existing.owner == auth.userId` makes writes owner-only. Previously these rules never saw the stored document: a rule that read `existing` failed every write with `Internal`, so owner-only writes could not be expressed, and the usual fallback `auth.userId != ''` let any signed-in user change or delete anyone's documents. Each document is written only while it is unchanged since its check, so a concurrent change cannot slip between check and write. See [docs/rules.md](docs/rules.md#update-and-delete-rules-are-checked-per-document).
+- Field and composite filters were ignored and matched every document, so `UpdateMany` or `DeleteMany` with one changed the whole collection. They now return `InvalidArgument` until they are supported; the SDKs send raw filters and are not affected.
+- `UpdateDocument` with `return_document` no longer returns a document the caller's read rule denies.
+
 ### Fixed
 - Dates, Decimal128, UUIDs, regular expressions, geo points and min/max keys sent by the SDKs were rejected with `InvalidArgument: unsupported value type` (a Go `time.Time`, for example), and stored dates, decimals, UUIDs, binary data and regexes were returned as strings. They now map to and from their BSON types in documents, filters and updates, and rules see dates as CEL timestamps.
 - `ListDocuments` ignored `sort`; results are now sorted.

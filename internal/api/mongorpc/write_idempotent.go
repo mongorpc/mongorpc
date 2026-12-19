@@ -64,11 +64,8 @@ func (s *Server) UpdateDocument(ctx context.Context, req *mongorpcv1.UpdateDocum
 	}
 	// Return the document as it is now.
 	if oid, err := bson.ObjectIDFromHex(req.GetId().GetHex()); err == nil {
-		var current bson.M
 		coll := s.db.Client().Database(req.Database).Collection(req.Collection)
-		if coll.FindOne(ctx, bson.D{{Key: "_id", Value: oid}}).Decode(&current) == nil {
-			resp.Document, _ = bsonToDocument(current)
-		}
+		resp.Document = s.readBack(ctx, coll, req.Database, req.Collection, bson.D{{Key: "_id", Value: oid}})
 	}
 	return resp, nil
 }

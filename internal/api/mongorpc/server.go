@@ -68,6 +68,14 @@ func (s *Server) docReadCheck(ctx context.Context, database, collection string) 
 // ruleAllowsRead evaluates the read rule against one document. Evaluation
 // errors deny.
 func (s *Server) ruleAllowsRead(ctx context.Context, database, collection string, principal *auth.Principal, doc map[string]interface{}) bool {
+	return s.ruleAllowsDoc(ctx, rules.OpRead, database, collection, principal, nil, doc)
+}
+
+// ruleAllowsDoc evaluates the rule for op against one stored document, with
+// `existing` set to it and `incoming` to the write's data. A nil doc means
+// there is no stored document (an upsert that inserts). Evaluation errors
+// deny.
+func (s *Server) ruleAllowsDoc(ctx context.Context, op rules.Operation, database, collection string, principal *auth.Principal, incoming, doc map[string]interface{}) bool {
 	if doc != nil {
 		if id, ok := doc["_id"].(bson.ObjectID); ok {
 			// Rules compare ids as hex strings.
@@ -80,9 +88,10 @@ func (s *Server) ruleAllowsRead(ctx context.Context, database, collection string
 		}
 	}
 	ruleReq := &rules.Request{
-		Operation:    rules.OpRead,
+		Operation:    op,
 		Database:     database,
 		Collection:   collection,
+		IncomingData: incoming,
 		ExistingData: doc,
 	}
 	if id, ok := doc["_id"].(string); ok {
@@ -92,10 +101,25 @@ func (s *Server) ruleAllowsRead(ctx context.Context, database, collection string
 
 	allowed, err := s.rules.Evaluate(ctx, ruleReq)
 	if err != nil {
-		slog.Debug("Read rule denied a document", "database", database, "collection", collection, "error", err)
+		slog.Debug("Rule denied a document", "operation", op, "database", database, "collection", collection, "error", err)
 		return false
 	}
 	return allowed
+}
+
+// readBack returns the document filter selects, or nil when it is missing
+// or the caller's read rule denies it.
+func (s *Server) readBack(ctx context.Context, coll *mongo.Collection, database, collection string, filter bson.D) *mongorpcv1.Document {
+	raw, err := coll.FindOne(ctx, filter).Raw()
+	if err != nil {
+		return nil
+	}
+	current, err := decodeDoc(raw)
+	if err != nil || !s.docReadCheck(ctx, database, collection)(current) {
+		return nil
+	}
+	doc, _ := bsonToDocument(current)
+	return doc
 }
 
 func (s *Server) watchHeartbeatInterval() time.Duration {
@@ -272,15 +296,24 @@ func (s *Server) deleteDocument(ctx context.Context, req *mongorpcv1.DeleteDocum
 	// Get collection
 	coll := s.db.Client().Database(req.Database).Collection(req.Collection)
 
-	// Delete document
-	result, err := coll.DeleteOne(ctx, filter)
-	if err != nil {
-		return nil, status.Errorf(codes.Internal, "failed to delete document: %v", err)
+	// Delete document, checking a delete rule that reads `existing`
+	// against the stored document.
+	var deleted int64
+	if w := s.writeRule(ctx, rules.OpDelete, req.Database, req.Collection, nil); w != nil {
+		if deleted, err = w.deleteOne(ctx, coll, filter); err != nil {
+			return nil, writeError("failed to delete document", err)
+		}
+	} else {
+		result, err := coll.DeleteOne(ctx, filter)
+		if err != nil {
+			return nil, status.Errorf(codes.Internal, "failed to delete document: %v", err)
+		}
+		deleted = result.DeletedCount
 	}
 
 	return &mongorpcv1.DeleteDocumentResponse{
 		WriteResult: &mongorpcv1.WriteResult{
-			DeletedCount: result.DeletedCount,
+			DeletedCount: deleted,
 		},
 	}, nil
 }
@@ -630,5 +663,11 @@ func filterToBSON(filter *mongorpcv1.Filter) (bson.D, error) {
 		return result, nil
 	}
 
+	// Field and composite filters are not converted yet. Treating them as
+	// an empty filter would match every document, so that a DeleteMany
+	// meant for a few documents would empty the collection.
+	if filter.GetFilterType() != nil {
+		return nil, fmt.Errorf("%T filters are not supported yet; send a raw filter", filter.GetFilterType())
+	}
 	return bson.D{}, nil
 }
